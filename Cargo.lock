@@ -3401,7 +3401,6 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "git+https://github.com/zed-industries/zed?rev=482e76524bd33d8cbdfc352f1fef3eefbf2fad92#482e76524bd33d8cbdfc352f1fef3eefbf2fad92"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3725,7 +3724,6 @@ dependencies = [
 [[package]]
 name = "gpui_windows"
 version = "0.1.0"
-source = "git+https://github.com/zed-industries/zed?rev=482e76524bd33d8cbdfc352f1fef3eefbf2fad92#482e76524bd33d8cbdfc352f1fef3eefbf2fad92"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -5660,6 +5658,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "gpui",
+ "gpui_wgpu",
  "image",
  "smallvec",
  "tracing",

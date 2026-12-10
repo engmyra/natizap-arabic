@@ -6,7 +6,9 @@ use gpui::{App, Corners, Div, Edges, FontWeight, Pixels, WeakEntity, div, px, rg
 use natizap_ui::theme::{ActiveTheme as _, DISPLAY_FONT, Theme};
 
 use super::mosaic::{self, Tile};
-use super::{Attachments, BUBBLE_CORNER, SHARP_CORNER, author, forwarded, frame, jump_to_quoted};
+use super::{
+    Attachments, BUBBLE_CORNER, SHARP_CORNER, author, forwarded, frame, is_rtl, jump_to_quoted,
+};
 use crate::items::{Body, Bubble, MediaView, Text};
 use crate::log::Download;
 use crate::media_view::{CAPSULE_INSET, PICTURE_CORNER, capsule, render_media};
@@ -270,12 +272,22 @@ fn framed(
                 .flex_wrap()
                 .items_end()
                 .gap_x_2()
+                // A right-to-left caption runs right to left, with its
+                // time on the left of the last line, as in a text bubble.
+                .when(is_rtl(bubble), Styled::flex_row_reverse)
                 // Text measures itself at its longest line; held to the
                 // caption's width, it wraps there instead of running past
                 // the bubble, and a short caption still leaves the time room
                 // beside it.
                 .child(div().max_w_full().min_w_0().child(shown))
-                .child(meta.ml_auto().pb(px(1.0)));
+                .child(
+                    if is_rtl(bubble) {
+                        meta.mr_auto()
+                    } else {
+                        meta.ml_auto()
+                    }
+                    .pb(px(1.0)),
+                );
             let caption = if focus.choosing {
                 caption
             } else {

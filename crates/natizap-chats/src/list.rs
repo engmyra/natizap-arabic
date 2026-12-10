@@ -8,7 +8,7 @@ use natizap_protocol::Protocol;
 use natizap_protocol::whatsapp_rust::prelude::Event;
 
 use natizap_protocol::{ChatId, ContentKind, Disappearing, Marked, PersonName, Typing};
-use natizap_ui::{Tr as _, fill};
+use natizap_ui::{Tr as _, fill, is_right_to_left};
 
 use crate::book::{Chat, ChatBook, ChatChange, Mute, Preview};
 use crate::store::ChatStore;
@@ -145,6 +145,15 @@ enum By {
 }
 
 impl Said {
+    /// Whether the message itself reads right to left, from its first
+    /// letter with a direction: the "You: " or author prefix is Latin,
+    /// so it must not decide the direction of an Arabic message.
+    pub(crate) fn is_rtl(&self) -> bool {
+        self.text
+            .as_ref()
+            .is_some_and(|text| is_right_to_left(text))
+    }
+
     /// The line in the interface's language.
     pub(crate) fn read(&self, cx: &App) -> SharedString {
         self.read_with(&|text| cx.tr(text))
@@ -599,4 +608,38 @@ pub(crate) fn unix_now() -> i64 {
         .map_or(0, |elapsed| {
             i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(by: Option<By>, text: Option<&str>) -> Said {
+        Said {
+            by,
+            text: text.map(SharedString::from),
+            kind: ContentKind::Text,
+        }
+    }
+
+    #[test]
+    fn an_arabic_message_reads_right_to_left_despite_its_latin_prefix() {
+        // The row draws "You: مرحبا" and "Ana: مرحبا"; the prefix is
+        // Latin, so deciding from the drawn line would read left to
+        // right and the preview would not right-align.
+        assert!(said(Some(By::Me), Some("مرحبا، كيف حالك؟")).is_rtl());
+        assert!(said(Some(By::Author("Ana".into())), Some("مرحبا Hello 123")).is_rtl());
+    }
+
+    #[test]
+    fn an_english_message_reads_left_to_right_whatever_its_author() {
+        assert!(!said(Some(By::Me), Some("Hello")).is_rtl());
+        assert!(!said(Some(By::Author("أحمد".into())), Some("Hello")).is_rtl());
+        assert!(!said(None, Some("Hello مرحبا")).is_rtl());
+    }
+
+    #[test]
+    fn media_without_a_caption_reads_left_to_right() {
+        assert!(!said(Some(By::Me), None).is_rtl());
+    }
 }
