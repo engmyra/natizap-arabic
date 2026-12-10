@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, Corners, Div, FontWeight, Hsla,
-    MouseButton, SharedString, Stateful, WeakEntity, div, point, px, relative, rgb, svg,
+    MouseButton, SharedString, Stateful, TextAlign, WeakEntity, div, point, px, relative, rgb, svg,
 };
 use natizap_protocol::{ContentKind, Extra, Forwarding};
 use natizap_ui::motion::ease_out;
@@ -25,7 +25,7 @@ use crate::media_view::{PICTURE_CORNER, render_media};
 use crate::message::Delivery;
 use crate::poll_view::Faces;
 use crate::quote::{name_and_phone, quoted};
-use crate::rich_text::{TextFocus, rich_text};
+use crate::rich_text::{TextFocus, is_rtl, rich_text};
 use crate::selection::selectable;
 use crate::view::translation_line;
 use crate::view::{ConversationView, ProfileRequested};
@@ -320,6 +320,11 @@ fn body(
             .flex()
             .flex_col()
             .gap_0p5()
+            .text_align(if text.as_ref().is_some_and(|text| is_rtl(&text.text)) {
+                TextAlign::Right
+            } else {
+                TextAlign::Left
+            })
             .children(extra.as_ref().and_then(|extra| {
                 render_extra(&bubble.id, extra, bubble.poll.as_ref(), shown, view, cx)
             }))

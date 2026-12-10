@@ -13,11 +13,20 @@ use gpui::{
 use natizap_protocol::{ChatId, LinkKind, Mark};
 use natizap_ui::code_block;
 use natizap_ui::theme::{MONO_FONT, Theme, base_font};
+use unicode_bidi::BidiInfo;
 
 use crate::items::Text;
 use crate::selection::TextHit;
 use crate::text_search::{Case, occurrences};
 use crate::view::{ChatRequested, ConversationView, ProfileRequested};
+
+/// Whether the first paragraph of `text` reads right to left.
+pub(crate) fn is_rtl(text: &str) -> bool {
+    BidiInfo::new(text, None)
+        .paragraphs
+        .first()
+        .is_some_and(|paragraph| paragraph.level.is_rtl())
+}
 
 /// The link under the pointer, drawn lit up so it reads as clickable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,6 +382,14 @@ fn run(len: usize, marks: impl Iterator<Item = Mark>, theme: Theme) -> TextRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_direction_follows_its_first_strong_character() {
+        assert!(is_rtl("مرحبا 123"));
+        assert!(!is_rtl("Hello مرحبا"));
+        assert!(is_rtl("123 مرحبا"));
+        assert!(!is_rtl("123"));
+    }
 
     #[test]
     fn splits_text_where_its_styles_change() {

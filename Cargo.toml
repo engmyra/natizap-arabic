@@ -126,6 +126,7 @@ tracing = "0.1"
 # The tray icon on Windows and macOS: a notification-area icon or menu bar
 # extra, and its menu.
 tray-icon = { version = "0.26", default-features = false }
+unicode-bidi = "0.3"
 unicode-segmentation = "1"
 # Already in the tree through whatsapp-rust; fetches releases over rustls.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
