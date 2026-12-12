@@ -183,6 +183,15 @@ const MIGRATIONS: &[&str] = &[
     // weekly or monthly, empty for once.
     "ALTER TABLE scheduled ADD COLUMN repeat TEXT;
      ALTER TABLE reminders ADD COLUMN repeat TEXT;",
+    // A sticker's sound, a separate audio file beside the sticker image:
+    // where it lives on WhatsApp's servers and what decrypts it.
+    "ALTER TABLE messages ADD COLUMN sound_mime TEXT;
+     ALTER TABLE messages ADD COLUMN sound_size INTEGER;
+     ALTER TABLE messages ADD COLUMN sound_seconds INTEGER;
+     ALTER TABLE messages ADD COLUMN sound_direct_path TEXT;
+     ALTER TABLE messages ADD COLUMN sound_key BLOB;
+     ALTER TABLE messages ADD COLUMN sound_sha256 BLOB;
+     ALTER TABLE messages ADD COLUMN sound_enc_sha256 BLOB;",
 ];
 
 /// Every message natizap has seen, on disk.
@@ -301,6 +310,13 @@ impl MessageStore {
                 // Opened into `Voted` by `open_votes` before it is kept.
                 MessageChange::VoteArrived(_) => {}
                 MessageChange::OpenedOnce { message_id } => view_once::open(&tx, message_id)?,
+                MessageChange::MediaForgotten { file } => {
+                    tx.prepare_cached(
+                        "UPDATE messages SET media_file = NULL, media_poster = NULL \
+                         WHERE media_file = ?1",
+                    )?
+                    .execute(params![file.to_string_lossy()])?;
+                }
                 MessageChange::Rejected { chat, local_id } => {
                     tx.prepare_cached(
                         "UPDATE messages SET delivery = 'failed' WHERE chat = ?1 AND id = ?2",
@@ -536,6 +552,7 @@ fn insert(tx: &rusqlite::Transaction<'_>, message: &Message) -> rusqlite::Result
     let quote = message.quote.as_ref();
     let media = message.media.as_ref();
     let hd = media.and_then(|media| media.hd_thumbnail.as_ref());
+    let sound = media.and_then(|media| media.sound.as_deref());
     let link = message.link.as_ref();
     tx.prepare_cached(
         "INSERT INTO messages (chat, id, from_me, sender, author, sent_at,
@@ -546,10 +563,12 @@ fn insert(tx: &rusqlite::Transaction<'_>, message: &Message) -> rusqlite::Result
              media_hd_thumbnail_path, media_hd_thumbnail_sha256,
              media_hd_thumbnail_enc_sha256, sender_phone, extra, forwarding, media_pages,
              link_url, link_title, link_description, link_thumbnail, secret, view_once,
-             media_gif, media_round)
+             media_gif, media_round, sound_mime, sound_size, sound_seconds,
+             sound_direct_path, sound_key, sound_sha256, sound_enc_sha256)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
              ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28,
-             ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42)
+             ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42,
+             ?43, ?44, ?45, ?46, ?47, ?48, ?49)
              ON CONFLICT (chat, id) DO UPDATE SET
                  media_mime = coalesce(media_mime, excluded.media_mime),
                  media_name = coalesce(media_name, excluded.media_name),
@@ -576,7 +595,14 @@ fn insert(tx: &rusqlite::Transaction<'_>, message: &Message) -> rusqlite::Result
                  link_thumbnail = coalesce(link_thumbnail, excluded.link_thumbnail),
                  secret = coalesce(secret, excluded.secret),
                  view_once = coalesce(view_once, excluded.view_once),
-                 media_gif = coalesce(media_gif, excluded.media_gif), media_round = coalesce(media_round, excluded.media_round)",
+                 media_gif = coalesce(media_gif, excluded.media_gif), media_round = coalesce(media_round, excluded.media_round),
+                 sound_mime = coalesce(sound_mime, excluded.sound_mime),
+                 sound_size = coalesce(sound_size, excluded.sound_size),
+                 sound_seconds = coalesce(sound_seconds, excluded.sound_seconds),
+                 sound_direct_path = coalesce(sound_direct_path, excluded.sound_direct_path),
+                 sound_key = coalesce(sound_key, excluded.sound_key),
+                 sound_sha256 = coalesce(sound_sha256, excluded.sound_sha256),
+                 sound_enc_sha256 = coalesce(sound_enc_sha256, excluded.sound_enc_sha256)",
     )?
     .execute(params![
         message.chat.as_str(),
@@ -631,6 +657,15 @@ fn insert(tx: &rusqlite::Transaction<'_>, message: &Message) -> rusqlite::Result
         message.view_once.map(ViewOnce::code),
         media.map(|media| media.gif).filter(|gif| *gif),
         media.map(|media| media.round).filter(|round| *round),
+        sound.and_then(|sound| sound.mime.as_ref()),
+        sound
+            .and_then(|sound| sound.size)
+            .and_then(|size| i64::try_from(size).ok()),
+        sound.and_then(|sound| sound.seconds),
+        sound.map(|sound| &sound.direct_path),
+        sound.map(|sound| &sound.media_key),
+        sound.map(|sound| &sound.file_sha256),
+        sound.map(|sound| &sound.file_enc_sha256),
     ])?;
 
     Ok(())
@@ -651,11 +686,13 @@ mod reminders;
 pub(crate) use reminders::Reminder;
 mod scheduled;
 pub(crate) use scheduled::Scheduled;
+mod activity;
 mod forget;
 mod gifs;
 mod library;
 mod rows;
 mod search;
+mod storage;
 mod view_once;
 
 use rows::message_from_row;

@@ -3,6 +3,8 @@
 //! shows only its chats, the `+` makes a new label, and a right click
 //! on a pill offers editing or deleting it. A chat's own labels are
 //! put on and taken off in the Labels submenu of its right-click menu.
+//! The labels themselves live in the chat list, synced with the
+//! phone's lists; a synced pill says so in its tooltip.
 
 use gpui::prelude::*;
 use gpui::{
@@ -14,7 +16,7 @@ use natizap_ui::theme::{ActiveTheme as _, LABEL_COLORS, Theme};
 use natizap_ui::{AlertDialog, ButtonVariant, Icon, Menu, Tooltip, Tr as _, fill};
 
 use super::ChatListView;
-use super::menu::ChatPopup;
+use super::menu::{ChatPopup, Submenu};
 use crate::labels::Label;
 
 /// The label dialog, when open: making a label, or editing the one
@@ -34,12 +36,6 @@ pub(super) fn dot_color(label: &Label) -> u32 {
 }
 
 impl ChatListView {
-    /// Keeps the labels as they stand now.
-    pub(super) fn keep_labels(&self, cx: &Context<Self>) {
-        let path = self.list.read(cx).labels_path().to_owned();
-        self.labels.save(&path);
-    }
-
     /// Unread messages in the chats carrying the label called `name`.
     fn label_unread(&self, name: &str, cx: &Context<Self>) -> u32 {
         let list = self.list.read(cx);
@@ -47,8 +43,8 @@ impl ChatListView {
             .iter()
             .chain(list.archived().iter())
             .filter(|row| {
-                self.labels.carries(&row.addresses, name)
-                    || self.labels.carries(std::slice::from_ref(&row.id), name)
+                list.labels().carries(&row.addresses, name)
+                    || list.labels().carries(std::slice::from_ref(&row.id), name)
             })
             .map(|row| row.unread)
             .sum()
@@ -58,6 +54,7 @@ impl ChatListView {
     /// chips.
     pub(super) fn label_pills(&self, theme: Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let active = self.active_label.clone();
+        let labels = self.list.read(cx).labels().all.clone();
         div()
             .id("label-pills")
             .px_3()
@@ -65,7 +62,7 @@ impl ChatListView {
             .flex()
             .gap_1p5()
             .overflow_x_scroll()
-            .children(self.labels.all.iter().map(|label| {
+            .children(labels.iter().map(|label| {
                 let name = label.name.clone();
                 let unread = self.label_unread(&name, cx);
                 let on = active.as_deref() == Some(name.as_str());
@@ -83,7 +80,11 @@ impl ChatListView {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
-                    .tooltip(Tooltip::text(cx.tr("Right click edits the label")))
+                    .tooltip(Tooltip::text(cx.tr(if label.remote.is_some() {
+                        "Synced with your phone · right click edits the label"
+                    } else {
+                        "Right click edits the label"
+                    })))
                     .map(|pill| {
                         if on {
                             pill.bg(rgb(theme.accent))
@@ -166,10 +167,16 @@ impl ChatListView {
     /// Opens the dialog editing the label called `name`, its name and
     /// color already in place.
     fn edit_label(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(label) = self.labels.all.iter().find(|label| label.name == name) else {
+        let Some(color) = self
+            .list
+            .read(cx)
+            .labels()
+            .get(name)
+            .map(|label| label.color)
+        else {
             return;
         };
-        self.label_color = label.color;
+        self.label_color = color;
         self.label_form = Some(LabelForm::Edit(name.to_owned()));
         self.label_for = None;
         self.label_bad = false;
@@ -285,36 +292,34 @@ impl ChatListView {
             dialog.action(cx.tr(answer), ButtonVariant::Primary, move |_, cx| {
                 let _ = view.update(cx, |view, cx| {
                     let name = view.label_input.read(cx).text().to_owned();
+                    let list = view.list.clone();
                     let done = match &form {
                         LabelForm::New => {
-                            if view.labels.add(&name, view.label_color) {
-                                // Made from a chat's menu, it goes on that
-                                // chat; made from the pills, its chats show.
-                                match view.label_for.take() {
-                                    Some(chat) => view.labels.assign(&chat, name.trim()),
-                                    None => view.active_label = Some(name.trim().to_owned()),
-                                }
-                                true
-                            } else {
-                                false
+                            let for_chat = view.label_for.clone();
+                            let made = list.update(cx, |list, cx| {
+                                list.add_label(&name, view.label_color, for_chat, cx)
+                            });
+                            // Made from a chat's menu, it goes on that
+                            // chat; made from the pills, its chats show.
+                            if made && view.label_for.is_none() {
+                                view.active_label = Some(name.trim().to_owned());
                             }
+                            made
                         }
                         LabelForm::Edit(old) => {
-                            if view.labels.rename(old, &name, view.label_color) {
-                                if view.active_label.as_deref() == Some(old.as_str()) {
-                                    view.active_label = Some(name.trim().to_owned());
-                                }
-                                true
-                            } else {
-                                false
+                            let renamed = list.update(cx, |list, cx| {
+                                list.rename_label(old, &name, view.label_color, cx)
+                            });
+                            if renamed && view.active_label.as_deref() == Some(old.as_str()) {
+                                view.active_label = Some(name.trim().to_owned());
                             }
+                            renamed
                         }
                     };
                     if done {
                         view.label_form = None;
                         view.label_for = None;
                         view.label_bad = false;
-                        view.keep_labels(cx);
                     } else {
                         view.label_bad = true;
                     }
@@ -334,13 +339,22 @@ impl ChatListView {
 
     /// The Labels submenu of a chat's menu: every label, ticked while
     /// the chat carries it. Picking one puts it on or takes it off and
-    /// leaves the submenu open, so several can be set at once.
+    /// leaves the flyout and the menu open, so several can be set at once.
     pub(super) fn labels_menu(&self, row: &crate::list::ChatRow, cx: &mut Context<Self>) -> Menu {
-        let mut menu = self.dismissable_menu(cx);
-        for label in &self.labels.all {
-            let on = self.labels.carries(&row.addresses, &label.name)
+        // No dismiss of its own: it flies out beside the chat's menu,
+        // and pressing outside the pair closes both.
+        let mut menu = Menu::new();
+        let labels = self.list.read(cx).labels().all.clone();
+        for label in &labels {
+            let on = self
+                .list
+                .read(cx)
+                .labels()
+                .carries(&row.addresses, &label.name)
                 || self
-                    .labels
+                    .list
+                    .read(cx)
+                    .labels()
                     .carries(std::slice::from_ref(&row.id), &label.name);
             let text = if on {
                 format!("✓ {}", label.name)
@@ -351,24 +365,23 @@ impl ChatListView {
             let view = cx.weak_entity();
             menu = menu.action(Icon::Star, text, move |_, cx| {
                 let _ = view.update(cx, |view, cx| {
-                    view.labels.toggle(&addresses, &id, &name);
-                    view.keep_labels(cx);
+                    let list = view.list.clone();
+                    list.update(cx, |list, cx| {
+                        list.toggle_label(&addresses, &id, &name, cx);
+                    });
                     cx.notify();
                 });
             });
         }
-        if !self.labels.all.is_empty() {
+        if !labels.is_empty() {
             let view = cx.weak_entity();
             menu = menu
                 .separator()
                 .action(Icon::Edit, cx.tr("Edit labels"), move |_, cx| {
+                    // The picker takes the Labels flyout's place beside
+                    // the menu, which stays showing.
                     let _ = view.update(cx, |view, cx| {
-                        let at = match view.popup {
-                            Some(ChatPopup::Labels(_, at)) => at,
-                            _ => gpui::Point::default(),
-                        };
-                        view.popup = Some(ChatPopup::EditLabels(at));
-                        cx.notify();
+                        view.open_submenu(Submenu::EditLabels, cx);
                     });
                 });
         }
@@ -383,8 +396,9 @@ impl ChatListView {
 
     /// The labels, to pick the one to edit (and, in its dialog, delete).
     pub(super) fn labels_edit_menu(&self, cx: &mut Context<Self>) -> Menu {
-        let mut menu = self.dismissable_menu(cx);
-        for label in &self.labels.all {
+        let mut menu = Menu::new();
+        let labels = self.list.read(cx).labels().all.clone();
+        for label in &labels {
             let (view, name) = (cx.weak_entity(), label.name.clone());
             menu = menu.action(Icon::Edit, label.name.clone(), move |window, cx| {
                 let _ = view.update(cx, |view, cx| {
@@ -439,11 +453,11 @@ impl ChatListView {
             move |_, cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.popup = None;
-                    view.labels.remove(&name);
+                    let list = view.list.clone();
+                    list.update(cx, |list, cx| list.remove_label(&name, cx));
                     if view.active_label.as_deref() == Some(name.as_str()) {
                         view.active_label = None;
                     }
-                    view.keep_labels(cx);
                     cx.notify();
                 });
             },

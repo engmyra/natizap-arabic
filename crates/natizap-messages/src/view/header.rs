@@ -11,7 +11,7 @@ use gpui::{
 use natizap_protocol::ChatId;
 use natizap_ui::Tr as _;
 use natizap_ui::theme::{ActiveTheme as _, Theme};
-use natizap_ui::{Button, ButtonVariant, Icon, Menu, avatar, verified_seal};
+use natizap_ui::{Button, ButtonVariant, Icon, Menu, avatar, blur_bar, blur_disc, verified_seal};
 
 use super::{CallRequested, ConversationView, ProfileRequested};
 use crate::log::{OpenChat, Pinned};
@@ -91,6 +91,10 @@ pub(super) fn header_alone(header: impl IntoElement) -> Div {
 /// The chat's picture, name and, for a person, their number, which ask
 /// for the chat's profile when clicked, and the chat's buttons; with
 /// other panes beside, it drags its pane and maximizes or closes it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the header's whole face, handed over in one place"
+)]
 pub(super) fn header(
     chat: &OpenChat,
     picture: Option<PathBuf>,
@@ -98,6 +102,7 @@ pub(super) fn header(
     presence: Option<String>,
     agent: Option<SharedString>,
     pane_buttons: Option<Div>,
+    blurred: bool,
     cx: &mut Context<ConversationView>,
 ) -> Stateful<Div> {
     let theme = *cx.theme();
@@ -122,7 +127,7 @@ pub(super) fn header(
         .rounded_full()
         .bg(theme.glass_fill())
         .map(|header| theme.glass(header))
-        .child(who(chat, picture, subtitle, agent, cx))
+        .child(who(chat, picture, subtitle, agent, blurred, cx))
         .child(
             div()
                 .ml_auto()
@@ -166,6 +171,7 @@ fn who(
     picture: Option<PathBuf>,
     subtitle: Option<String>,
     agent: Option<SharedString>,
+    blurred: bool,
     cx: &mut Context<ConversationView>,
 ) -> Stateful<Div> {
     let theme = *cx.theme();
@@ -182,8 +188,17 @@ fn who(
         .rounded_full()
         .cursor_pointer()
         .hover(|who| who.bg(rgb(theme.raised)))
+        // Resting here reveals a blurred name, as resting on the
+        // messages does.
+        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+            this.blur_hovered(*hovered, cx);
+        }))
         .on_click(cx.listener(|this, _, _, cx| this.request_profile(cx)))
-        .child(avatar(chat.id.as_str(), &chat.title, picture, px(38.0)))
+        .child(if blurred {
+            blur_disc(38.0, theme).into_any_element()
+        } else {
+            avatar(chat.id.as_str(), &chat.title, picture, px(38.0)).into_any_element()
+        })
         .child(
             div()
                 .flex_1()
@@ -200,12 +215,27 @@ fn who(
                         // render monochrome even with the emoji font as
                         // fallback.
                         .font_weight(FontWeight::MEDIUM)
-                        .child(div().min_w_0().truncate().child(chat.title.clone()))
-                        .when(chat.verified, |title| {
+                        .child(if blurred {
+                            blur_bar(&chat.title, 170.0, 13.0, theme).into_any_element()
+                        } else {
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(chat.title.clone())
+                                .into_any_element()
+                        })
+                        .when(chat.verified && !blurred, |title| {
                             title.child(verified_seal(16.0, theme))
                         }),
                 )
-                .children(subtitle_line(subtitle, agent, theme)),
+                .children(if blurred {
+                    // The line under the name names members, or gives
+                    // the number: it hides with the name.
+                    subtitle
+                        .map(|line| div().pt(px(3.0)).child(blur_bar(&line, 200.0, 10.0, theme)))
+                } else {
+                    subtitle_line(subtitle, agent, theme)
+                }),
         )
 }
 
@@ -312,6 +342,11 @@ impl ConversationView {
                     Icon::Summary,
                     cx.tr("Sum up what I missed"),
                     act(ConversationView::sum_up),
+                )
+                .action(
+                    Icon::Check,
+                    cx.tr("Select messages"),
+                    act(ConversationView::start_marking_none),
                 )
                 .action(
                     Icon::Download,

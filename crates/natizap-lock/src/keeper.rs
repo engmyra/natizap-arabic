@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use argon2::{Argon2, PasswordHasher as _, PasswordVerifier as _};
 use gpui::{AppContext as _, Context, Task};
+use natizap_ui::BlurMode;
 
 /// How long the window may be away (in the background, or closed to the
 /// tray) before natizap locks again.
@@ -68,6 +69,8 @@ struct Settings {
     /// The password's Argon2 hash, in the PHC string format.
     hash: Option<String>,
     after: LockAfter,
+    /// How much of the chats the privacy blur hides.
+    blur: BlurMode,
 }
 
 impl Settings {
@@ -81,6 +84,9 @@ impl Settings {
                 Some(("after", key)) => {
                     settings.after = LockAfter::from_key(key.trim()).unwrap_or_default();
                 }
+                Some(("blur", key)) => {
+                    settings.blur = BlurMode::from_key(key.trim()).unwrap_or_default();
+                }
                 _ => {}
             }
         }
@@ -92,7 +98,11 @@ impl Settings {
             .hash
             .as_ref()
             .map_or_else(String::new, |hash| format!("password={hash}\n"));
-        format!("after={}\n{password}", self.after.key())
+        format!(
+            "after={}\nblur={}\n{password}",
+            self.after.key(),
+            self.blur.key()
+        )
     }
 }
 
@@ -107,6 +117,9 @@ pub struct AppLock {
     path: PathBuf,
     settings: Settings,
     locked: bool,
+    /// The panic blur, hiding everything until its shortcut is pressed
+    /// again; never kept, so natizap does not reopen blurred.
+    panic_blur: bool,
     /// Locks once the window has been away long enough.
     away: Task<()>,
 }
@@ -139,6 +152,7 @@ impl AppLock {
             path,
             settings,
             locked,
+            panic_blur: false,
             away: Task::ready(()),
         }
     }
@@ -165,6 +179,34 @@ impl AppLock {
     pub fn set_lock_after(&mut self, after: LockAfter, cx: &mut Context<Self>) {
         self.settings.after = after;
         self.save(cx);
+        cx.notify();
+    }
+
+    /// How much of the chats the privacy blur hides, as chosen in the
+    /// settings.
+    #[must_use]
+    pub fn blur_mode(&self) -> BlurMode {
+        self.settings.blur
+    }
+
+    /// Changes how much the privacy blur hides.
+    pub fn set_blur_mode(&mut self, blur: BlurMode, cx: &mut Context<Self>) {
+        if self.settings.blur != blur {
+            self.settings.blur = blur;
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
+    /// Whether the panic blur hides everything now.
+    #[must_use]
+    pub fn panic_blur(&self) -> bool {
+        self.panic_blur
+    }
+
+    /// Blurs everything at once, or shows it again: the panic shortcut.
+    pub fn toggle_panic_blur(&mut self, cx: &mut Context<Self>) {
+        self.panic_blur = !self.panic_blur;
         cx.notify();
     }
 
@@ -315,6 +357,7 @@ mod tests {
         let settings = Settings {
             hash: Some("$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".into()),
             after: LockAfter::FifteenMinutes,
+            blur: BlurMode::NamesAndPreviews,
         };
         assert_eq!(Settings::parse(&settings.text()), settings);
         assert_eq!(Settings::parse("after=forever\n"), Settings::default());

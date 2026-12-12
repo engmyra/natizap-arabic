@@ -12,7 +12,7 @@ use natizap_protocol::ChatId;
 use natizap_ui::theme::Theme;
 use natizap_ui::{
     Button, ButtonSize, ButtonVariant, Icon, TAB_PICTURE, TabFace, Tooltip, Tr as _, avatar,
-    count_label, tab, tab_row,
+    blur_disc, count_label, tab, tab_row,
 };
 
 use super::tab_drag::DraggedTab;
@@ -173,13 +173,24 @@ impl Root {
             let active = index == tabs.active_index();
             let passing = tabs.passing_index() == Some(index);
             let count = unread[index];
+            // A blurred name hides in its tab too, picture and all;
+            // opening the chat and hovering it there reveals it.
+            let blurred = self.name_blurred(&chat.id, cx);
             let face = TabFace {
-                title: chat.title.clone(),
+                title: if blurred {
+                    "••••••".into()
+                } else {
+                    chat.title.clone()
+                },
                 badge: (!active && count > 0).then(|| count_label(count).into()),
                 active,
                 passing,
             };
-            let picture = avatar(chat.id.as_str(), &chat.title, picture, px(TAB_PICTURE));
+            let picture = if blurred {
+                blur_disc(TAB_PICTURE, theme).into_any_element()
+            } else {
+                avatar(chat.id.as_str(), &chat.title, picture, px(TAB_PICTURE)).into_any_element()
+            };
             let close = cx.listener(move |this, (), _, cx| this.close_tab(id, index, cx));
             let dragged = DraggedTab {
                 from: id,
@@ -189,7 +200,7 @@ impl Root {
             let shown = tab(
                 format!("tab-{}-{index}", id.0),
                 face,
-                Some(picture.into_any_element()),
+                Some(picture),
                 move |window, cx| close(&(), window, cx),
                 theme,
             )

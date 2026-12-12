@@ -91,6 +91,12 @@ pub(super) fn view_once_body(
             let view = view.clone();
             row.cursor_pointer()
                 .hover(|row| row.opacity(0.85))
+                .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+                    // A control's own double click is not the row's reply.
+                    if event.click_count >= 2 {
+                        cx.stop_propagation();
+                    }
+                })
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |view, cx| view.open_sealed(&media, cx));
                 })

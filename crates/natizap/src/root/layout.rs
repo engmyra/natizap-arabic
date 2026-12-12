@@ -104,7 +104,7 @@ impl Root {
                         .justify_center()
                         .child(
                             Alert::new(AlertTone::Warning, cx.tr("Reconnecting…")).description(
-                                cx.tr("The connection dropped. natizap keeps trying."),
+                                cx.tr("The connection dropped. YAYAChats keeps trying."),
                             ),
                         ),
                 )

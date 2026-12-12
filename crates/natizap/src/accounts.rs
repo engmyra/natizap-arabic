@@ -9,7 +9,7 @@ use natizap_accounts::{AccountBook, AccountCard, AccountDir, Known};
 use natizap_backup::Backups;
 use natizap_calls::CallDesk;
 use natizap_channels::ChannelBook;
-use natizap_chats::ChatList;
+use natizap_chats::{ChatList, FollowUpDue};
 use natizap_groups::CommunityBook;
 use natizap_layout::Layout;
 use natizap_lock::AppLock;
@@ -96,9 +96,17 @@ impl Account {
             });
         })
         .detach();
+        // A follow-up rings with the window closed too, through the
+        // same desktop notification a reminder uses.
+        let following_up = notifier.clone();
+        cx.subscribe(&chats, move |_, due: &FollowUpDue, cx| {
+            following_up.update(cx, |notifier, cx| {
+                notifier.remind(&due.chat, &due.summary, cx);
+            });
+        })
+        .detach();
         guard_locked_chats(&shared.lock, &chats, &notifier, cx);
-        let channels =
-            cx.new(|cx| ChannelBook::new(protocol.clone(), &path.join("channels.db"), cx));
+        let channels = cx.new(|cx| ChannelBook::new(protocol.clone(), path, cx));
         let communities =
             cx.new(|cx| CommunityBook::new(protocol.clone(), &path.join("communities.db"), cx));
         let desk = cx.new(|cx| {

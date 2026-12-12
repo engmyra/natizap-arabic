@@ -1,6 +1,7 @@
 //! Reading what the store keeps for callers outside the conversation on
 //! screen: a chat's history page by page, and the messages holding a text.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, Task};
@@ -110,10 +111,13 @@ impl MessageLog {
     }
 
     /// Writes `chat`'s messages into `into` as `options` chose, in
-    /// `words` and `theme`. Returns what was written.
+    /// `words` and `theme`; just the messages `only` names when
+    /// given, and never one that opens only once among those.
+    /// Returns what was written.
     pub(crate) fn export(
         &self,
         chat: &OpenChat,
+        only: Option<HashSet<String>>,
         into: PathBuf,
         words: Words,
         theme: Theme,
@@ -133,9 +137,13 @@ impl MessageLog {
         cx.background_spawn(async move {
             // SQLite reads its limit as a signed number.
             let every = usize::MAX >> 1;
-            let messages = MessageStore::open(&path)
+            let mut messages = MessageStore::open(&path)
                 .and_then(|store| store.history(&addresses, None, every))
                 .map_err(std::io::Error::other)?;
+            if let Some(only) = &only {
+                messages
+                    .retain(|message| only.contains(&message.id) && message.view_once.is_none());
+            }
             export.write(&messages, &into)
         })
     }

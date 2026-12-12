@@ -36,6 +36,7 @@ const CATALOGS: &[Catalog] = &[
 const PT_BR: Catalog = &[
     ("Chats", "Conversas"),
     ("Downloads", "Downloads"),
+    ("Storage", "Armazenamento"),
     ("Status", "Status"),
     ("Status · new updates", "Status · novas atualizações"),
     ("Calls", "Chamadas"),
@@ -91,8 +92,8 @@ const PT_BR: Catalog = &[
     ("Offline", "Offline"),
     ("Reconnecting…", "Reconectando…"),
     (
-        "The connection dropped. natizap keeps trying.",
-        "A conexão caiu. O natizap continua tentando.",
+        "The connection dropped. YAYAChats keeps trying.",
+        "A conexão caiu. O YAYAChats continua tentando.",
     ),
     ("General", "Geral"),
     ("Go to", "Ir para"),

@@ -14,9 +14,11 @@ use crate::keys::{
 use crate::log::MessageLog;
 
 impl ConversationView {
-    /// A double click on `bubble`'s body or thumbnail: reply to it,
-    /// as its Reply action does. A link under the pointer keeps its
-    /// own behavior, and choosing messages is left alone.
+    /// A double click anywhere in `bubble`'s row, the empty space
+    /// beside it included: reply to it, as its Reply action does.
+    /// A link under the pointer keeps its own behavior, controls
+    /// stop the second press reaching the row, and while choosing
+    /// messages the click marks instead: selecting wins.
     pub(crate) fn double_clicked(&mut self, bubble: &Bubble, cx: &mut Context<Self>) {
         if self.hovered_link.is_some() || self.marking.is_some() || !repliable(bubble) {
             return;

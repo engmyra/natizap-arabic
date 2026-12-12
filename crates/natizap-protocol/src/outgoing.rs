@@ -200,6 +200,7 @@ pub(crate) async fn upload(
         pages: None,
         gif: outgoing.gif,
         round: outgoing.round,
+        sound: None,
         direct_path: upload.direct_path.clone(),
         media_key: upload.media_key.to_vec(),
         file_sha256: upload.file_sha256.to_vec(),
@@ -304,8 +305,25 @@ pub(crate) fn media_message(
             });
         }
         ContentKind::Sticker => {
+            // A sticker sent again keeps its sound, which travels as its
+            // own audio file beside the image.
+            let sound = m.sound.as_deref().map(|sound| {
+                use wa::__buffa::oneof::message::sticker_message::Audio;
+
+                let mut audio = wa::message::AudioMessage::default();
+                audio.mimetype.clone_from(&sound.mime);
+                audio.file_sha256 = Some(sound.file_sha256.clone());
+                audio.file_length = sound.size;
+                audio.seconds = sound.seconds;
+                audio.media_key = Some(sound.media_key.clone());
+                audio.file_enc_sha256 = Some(sound.file_enc_sha256.clone());
+                audio.direct_path = Some(sound.direct_path.clone());
+                audio.waveform.clone_from(&sound.waveform);
+                Audio::AudioMessage(Box::new(audio))
+            });
             message.sticker_message = MessageField::some({
                 let mut proto = wa::message::StickerMessage::default();
+                proto.audio = sound;
                 proto.url = url;
                 proto.file_sha256 = Some(m.file_sha256);
                 proto.file_enc_sha256 = Some(m.file_enc_sha256);

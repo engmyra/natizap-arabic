@@ -21,6 +21,7 @@ use super::Root;
 use super::home::home;
 use dropping::landing_shade;
 
+mod blur;
 mod dropping;
 mod keeping;
 mod keys;

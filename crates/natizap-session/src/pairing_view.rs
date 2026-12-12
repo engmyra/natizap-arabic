@@ -41,7 +41,7 @@ impl Render for PairingView {
             SessionState::Connected => notice(cx.tr("Connected"), cx.tr("Opening your chats…"), theme),
             SessionState::Reconnecting => notice(
                 cx.tr("Reconnecting…"),
-                cx.tr("The connection dropped. natizap keeps trying."),
+                cx.tr("The connection dropped. YAYAChats keeps trying."),
                 theme,
             ),
             SessionState::PairingExpired => notice(
@@ -53,13 +53,13 @@ impl Render for PairingView {
             SessionState::LoggedOut => notice(
                 cx.tr("This computer was unlinked"),
                 cx.tr(
-                    "It was removed from Linked devices on your phone. Link it again to keep using natizap.",
+                    "It was removed from Linked devices on your phone. Link it again to keep using YAYAChats.",
                 ),
                 theme,
             )
             .child(Self::restart_button(cx.tr("Link again"), cx)),
             SessionState::Failed(error) => notice(
-                cx.tr("natizap could not connect"),
+                cx.tr("YAYAChats could not connect"),
                 failure(error, cx),
                 theme,
             )
@@ -140,10 +140,10 @@ fn failure(error: &SessionError, cx: &App) -> String {
             .tr("The phone's WhatsApp does not support linked devices. Update it and try again.")
             .to_owned(),
         SessionError::Replaced => cx
-            .tr("This account was opened in another natizap instance.")
+            .tr("This account was opened in another YAYAChats instance.")
             .to_owned(),
         SessionError::Outdated => cx
-            .tr("WhatsApp rejected this client version. natizap needs an update.")
+            .tr("WhatsApp rejected this client version. YAYAChats needs an update.")
             .to_owned(),
         SessionError::Refused(reason) => fill(
             cx.tr("WhatsApp refused the connection: {reason}"),
@@ -177,7 +177,7 @@ fn pairing(qr: &QrMatrix, theme: Theme, cx: &App) -> Div {
                 .flex_col()
                 .gap_6()
                 .child(
-                    heading(cx.tr("Link natizap to your phone"))
+                    heading(cx.tr("Link YAYAChats to your phone"))
                         .text_size(px(32.0))
                         .line_height(relative(1.1)),
                 )

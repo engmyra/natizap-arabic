@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -5,12 +6,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Task};
 use natizap_protocol::Protocol;
-use natizap_protocol::whatsapp_rust::prelude::Event;
+use natizap_protocol::whatsapp_rust::prelude::{Event, EventKind};
 
 use natizap_protocol::{ChatId, ContentKind, Disappearing, Marked, PersonName, Typing};
 use natizap_ui::{Tr as _, fill, is_right_to_left};
 
 use crate::book::{Chat, ChatBook, ChatChange, Mute, Preview};
+use crate::crm::CrmBook;
 use crate::store::ChatStore;
 use crate::sync::{CHAT_EVENTS, changes};
 
@@ -66,6 +68,8 @@ pub struct ChatRow {
     pub snoozed_until: Option<i64>,
     /// Locked on this computer, behind the app lock.
     pub locked: bool,
+    /// Blurred on this computer until hovered.
+    pub blurred: bool,
 }
 
 impl ChatRow {
@@ -133,6 +137,7 @@ impl ChatRow {
             auto_download: chat.auto_download,
             snoozed_until: chat.snoozed_until.filter(|until| *until > now),
             locked: chat.locked,
+            blurred: chat.blurred,
         }
     }
 }
@@ -218,14 +223,20 @@ pub struct ChatList {
     /// Whether a question is in flight.
     asking: bool,
     snapshot: Snapshot,
+    /// The colored labels put on chats, synced with the phone's lists.
+    pub(crate) labels: crate::labels::Labels,
     /// Where the chat labels are kept, beside the cache.
-    labels_path: PathBuf,
+    pub(crate) labels_path: PathBuf,
+    /// Contact notes and follow-ups, kept on this computer only.
+    pub(crate) crm: RefCell<CrmBook>,
+    /// Where they are kept, beside the cache.
+    pub(crate) crm_path: PathBuf,
     /// Who is typing or recording, in every chat.
     pub(crate) typing: Typing,
     /// Everyone this account blocked, by every address they go by.
     pub(crate) blocked: HashSet<ChatId>,
     inputs: async_channel::Sender<Input>,
-    _tasks: [Task<()>; 6],
+    _tasks: [Task<()>; 9],
 }
 
 impl ChatList {
@@ -254,6 +265,25 @@ impl ChatList {
         })
         .detach();
         let labels_path = cache_path.with_file_name("labels.conf");
+        let crm_path = cache_path.with_file_name("crm.conf");
+        let crm = RefCell::new(CrmBook::load(&crm_path));
+        let labels = crate::labels::Labels::load(&labels_path);
+        // The phone's labels, live and as replayed at every launch.
+        // Kept here, not in the view, so they land with no window open.
+        let phone_labels = protocol.read(cx).subscribe(&[
+            EventKind::LabelEditUpdate,
+            EventKind::LabelAssociationUpdate,
+        ]);
+        let phone_labels = cx.spawn(async move |this, cx| {
+            while let Ok(event) = phone_labels.recv().await {
+                if this
+                    .update(cx, |list, cx| list.phone_label_event(&event, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         let (snapshots_tx, snapshots) = async_channel::unbounded();
         let sync = cx.background_spawn(sync(cache_path, inputs, snapshots_tx));
         let apply = cx.spawn(async move |this, cx| {
@@ -287,22 +317,32 @@ impl ChatList {
         });
         let typing = Self::follow_typing(protocol, cx);
         let blocks = Self::follow_connections(protocol, cx);
+        let hearing = Self::follow_crm(protocol, cx);
+        let follow_ups = Self::follow_up_clock(cx);
         Self {
             protocol: protocol.clone(),
             asked: HashSet::new(),
             asking: false,
             snapshot: Snapshot::default(),
+            labels,
             labels_path,
+            crm,
+            crm_path,
             typing: Typing::default(),
             blocked: HashSet::new(),
             inputs: inputs_tx,
-            _tasks: [forward, sync, apply, typing, blocks, tick],
+            _tasks: [
+                forward,
+                sync,
+                apply,
+                typing,
+                blocks,
+                tick,
+                hearing,
+                follow_ups,
+                phone_labels,
+            ],
         }
-    }
-
-    /// Where the chat labels are kept, beside the cache.
-    pub(crate) fn labels_path(&self) -> &Path {
-        &self.labels_path
     }
 
     /// Chats in display order; archived chats are left out.
@@ -406,6 +446,12 @@ impl ChatList {
         self.send(Input::Change(ChatChange::Snoozed(row.id.clone(), until)));
     }
 
+    /// Blurs `row`'s chat on this computer until hovered, or shows it
+    /// again. Only here: the account's other devices keep their own.
+    pub fn set_blurred(&self, row: &ChatRow, blurred: bool) {
+        self.send(Input::Change(ChatChange::Blurred(row.id.clone(), blurred)));
+    }
+
     /// Unlocks every locked chat, for when the app lock goes and nothing
     /// guards them any more.
     pub fn unlock_all(&self) {
@@ -427,6 +473,10 @@ impl ChatList {
     /// echoes it back: what it was, and its text or caption (empty for
     /// none).
     pub fn record_sent(&self, chat: ChatId, kind: ContentKind, text: String, sent_at: i64) {
+        // My outgoing message starts (or restarts) a no-reply timer.
+        if self.crm.borrow_mut().heard(&chat, true, sent_at) {
+            self.crm.borrow().save(&self.crm_path);
+        }
         let preview = Preview {
             kind,
             text,

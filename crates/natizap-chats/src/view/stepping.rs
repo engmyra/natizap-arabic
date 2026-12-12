@@ -78,20 +78,30 @@ impl ChatListView {
     /// rest, narrowed by the chip and the search.
     pub(super) fn shown_rows(&self, cx: &App) -> Vec<ChatRow> {
         let list = self.list.read(cx);
-        let rows = narrowed(
-            self.folder.rows(list),
-            self.filter,
-            self.search.read(cx).text(),
-        );
+        let query = self.search.read(cx).text();
+        let mut rows = narrowed(self.folder.rows(list), self.filter, query);
+        // A search also answers to the notes kept about a contact:
+        // their notes, tags and company find the chat.
+        if !query.trim().is_empty() {
+            for row in self.folder.rows(list).iter() {
+                if !rows.iter().any(|shown| shown.id == row.id)
+                    && list.crm_matches(&row.addresses, query)
+                {
+                    rows.push(row.clone());
+                }
+            }
+        }
         match &self.active_label {
-            None => rows,
-            Some(name) => rows
+            // A label renamed or deleted on the phone leaves no pill
+            // to unclick, so a name no label holds narrows nothing.
+            Some(name) if list.labels().get(name).is_some() => rows
                 .into_iter()
                 .filter(|row| {
-                    self.labels.carries(&row.addresses, name)
-                        || self.labels.carries(std::slice::from_ref(&row.id), name)
+                    list.labels().carries(&row.addresses, name)
+                        || list.labels().carries(std::slice::from_ref(&row.id), name)
                 })
                 .collect(),
+            _ => rows,
         }
     }
 }
@@ -144,6 +154,7 @@ mod tests {
             disappearing: None,
             auto_download: None,
             snoozed_until: None,
+            blurred: false,
             locked: false,
         }
     }

@@ -21,9 +21,9 @@ pub(crate) fn add_menu(cx: &mut App) {
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("cmd-q", Quit, None),
     ]);
-    cx.set_menus([Menu::new("natizap").items([
-        MenuItem::action("Hide natizap", Hide),
+    cx.set_menus([Menu::new("YAYAChats").items([
+        MenuItem::action("Hide YAYAChats", Hide),
         MenuItem::separator(),
-        MenuItem::action("Quit natizap", Quit),
+        MenuItem::action("Quit YAYAChats", Quit),
     ])]);
 }

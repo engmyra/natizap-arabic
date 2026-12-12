@@ -73,8 +73,8 @@ impl Tray {
     pub fn start(theme: Theme, cx: &mut App) -> Task<Result<Entity<Self>, TrayError>> {
         let (actions, heard) = async_channel::unbounded();
         let labels = Labels {
-            open: cx.tr("Open natizap"),
-            quit: cx.tr("Quit natizap"),
+            open: cx.tr("Open YAYAChats"),
+            quit: cx.tr("Quit YAYAChats"),
         };
         let showing = platform::show(app_icon(theme, SIDE), labels, actions, cx);
         cx.spawn(async move |cx| {

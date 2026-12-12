@@ -516,6 +516,7 @@ impl Render for Root {
         } else {
             (Some(strip), None)
         };
+        self.tell_blur(cx);
         self.arrangement.note_focus(window);
         self.keep_keyboard_on_pane(window, cx);
         self.remember_panes(cx);

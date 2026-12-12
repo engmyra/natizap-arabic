@@ -16,9 +16,9 @@ pub const PT_BR: Catalog = &[
         "Guarde esta chave em um lugar seguro",
     ),
     (
-        "natizap does not keep it. Without it, no one can open your \
+        "YAYAChats does not keep it. Without it, no one can open your \
          backups, not even you.",
-        "O natizap não a guarda. Sem ela, ninguém abre seus backups, \
+        "O YAYAChats não a guarda. Sem ela, ninguém abre seus backups, \
          nem você.",
     ),
     ("Copy", "Copiar"),
@@ -36,9 +36,9 @@ pub const PT_BR: Catalog = &[
     ("New key", "Nova chave"),
     ("Turn on backups", "Ativar backups"),
     (
-        "natizap makes a key only you keep; backups are sealed with it, so a \
+        "YAYAChats makes a key only you keep; backups are sealed with it, so a \
          copy of the folder reveals nothing.",
-        "O natizap cria uma chave que só você guarda; os backups são protegidos \
+        "O YAYAChats cria uma chave que só você guarda; os backups são protegidos \
          com ela, então uma cópia da pasta não revela nada.",
     ),
     ("Make a key", "Criar chave"),
@@ -69,8 +69,8 @@ pub const PT_BR: Catalog = &[
     ("Restore", "Restaurar"),
     ("The backup is ready", "O backup está pronto"),
     (
-        "natizap puts it in place when it starts again.",
-        "O natizap o coloca no lugar quando abrir de novo.",
+        "YAYAChats puts it in place when it starts again.",
+        "O YAYAChats o coloca no lugar quando abrir de novo.",
     ),
     ("Restart now", "Reiniciar agora"),
     ("Restore from a backup", "Restaurar de um backup"),
@@ -89,8 +89,8 @@ pub const PT_BR: Catalog = &[
         "esta chave não abre este backup",
     ),
     (
-        "this is not a natizap backup this version can read",
-        "este não é um backup do natizap que esta versão consiga ler",
+        "this is not a YAYAChats backup this version can read",
+        "este não é um backup do YAYAChats que esta versão consiga ler",
     ),
     ("the backup is damaged", "o backup está danificado"),
     ("Backups", "Backups"),

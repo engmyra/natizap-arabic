@@ -17,10 +17,18 @@ pub(crate) enum Filter {
     /// The favorites the phone keeps.
     Favorites,
     Groups,
+    /// Contacts to follow up, kept on this computer.
+    FollowUps,
 }
 
 impl Filter {
-    const ALL: [Self; 4] = [Self::All, Self::Unread, Self::Favorites, Self::Groups];
+    const ALL: [Self; 5] = [
+        Self::All,
+        Self::Unread,
+        Self::Favorites,
+        Self::Groups,
+        Self::FollowUps,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -28,6 +36,7 @@ impl Filter {
             Self::Unread => "Unread",
             Self::Favorites => "Favorites",
             Self::Groups => "Groups",
+            Self::FollowUps => "Follow-ups",
         }
     }
 
@@ -37,6 +46,8 @@ impl Filter {
             Self::Unread => row.unread > 0 || row.marked_unread,
             Self::Favorites => row.favorite,
             Self::Groups => row.id.is_group(),
+            // The follow-ups draw their own grouped list, not rows.
+            Self::FollowUps => true,
         }
     }
 }
@@ -64,6 +75,7 @@ pub(crate) fn none_shown(filter: Filter, theme: Theme, cx: &App) -> Div {
             Filter::Unread => "You're all caught up",
             Filter::Favorites => "No favorites: add them on your phone",
             Filter::Groups => "No groups",
+            Filter::FollowUps => "No follow-ups: add one from a contact's profile",
         }))
 }
 
@@ -93,6 +105,8 @@ pub(crate) fn search_field(input: &Entity<TextInput>, theme: Theme) -> Div {
 pub(crate) fn chips(
     chosen: Filter,
     unread: usize,
+    follow_up_badge: usize,
+    show_follow_ups: bool,
     on_choose: impl Fn(Filter, &mut App) + Clone + 'static,
     theme: Theme,
     cx: &App,
@@ -104,41 +118,50 @@ pub(crate) fn chips(
         .flex()
         .gap_1p5()
         .overflow_x_scroll()
-        .children(Filter::ALL.into_iter().map(|filter| {
-            let on = filter == chosen;
-            let label: SharedString = match filter {
-                Filter::Unread if unread > 0 => {
-                    format!("{} {unread}", cx.tr(filter.label())).into()
-                }
-                _ => cx.tr(filter.label()).into(),
-            };
-            let on_choose = on_choose.clone();
-            div()
-                .id(filter.label())
-                .flex_none()
-                .px_3()
-                .h(px(28.0))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .border_1()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .map(|chip| {
-                    if on {
-                        chip.bg(rgb(theme.accent))
-                            .border_color(rgb(theme.accent))
-                            .text_color(rgb(theme.accent_ink))
-                    } else {
-                        chip.border_color(rgb(theme.line))
-                            .text_color(rgb(theme.muted))
-                            .hover(|chip| chip.text_color(rgb(theme.text)))
-                    }
-                })
-                .on_click(move |_, _, cx| on_choose(filter, cx))
-                .child(label)
-        }))
+        .children(
+            Filter::ALL
+                .into_iter()
+                .filter(|filter| *filter != Filter::FollowUps || show_follow_ups)
+                .map(|filter| {
+                    let on = filter == chosen;
+                    let label: SharedString = match filter {
+                        Filter::Unread if unread > 0 => {
+                            format!("{} {unread}", cx.tr(filter.label())).into()
+                        }
+                        // The badge counts what is due today or overdue.
+                        Filter::FollowUps if follow_up_badge > 0 => {
+                            format!("{} {follow_up_badge}", cx.tr(filter.label())).into()
+                        }
+                        _ => cx.tr(filter.label()).into(),
+                    };
+                    let on_choose = on_choose.clone();
+                    div()
+                        .id(filter.label())
+                        .flex_none()
+                        .px_3()
+                        .h(px(28.0))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .border_1()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .cursor_pointer()
+                        .map(|chip| {
+                            if on {
+                                chip.bg(rgb(theme.accent))
+                                    .border_color(rgb(theme.accent))
+                                    .text_color(rgb(theme.accent_ink))
+                            } else {
+                                chip.border_color(rgb(theme.line))
+                                    .text_color(rgb(theme.muted))
+                                    .hover(|chip| chip.text_color(rgb(theme.text)))
+                            }
+                        })
+                        .on_click(move |_, _, cx| on_choose(filter, cx))
+                        .child(label)
+                }),
+        )
 }
 
 #[cfg(test)]
@@ -169,6 +192,7 @@ mod tests {
             disappearing: None,
             auto_download: None,
             snoozed_until: None,
+            blurred: false,
             locked: false,
         }
     }

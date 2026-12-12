@@ -36,6 +36,8 @@ pub(super) enum Then {
     ShowInFolder,
     /// Open it with the system's app for it, sound included.
     OpenExternal,
+    /// Play a sticker's sound in its bubble once both are on disk.
+    PlaySound,
 }
 
 impl MessageLog {
@@ -49,6 +51,79 @@ impl MessageLog {
         if self.saved_file(&fetch).is_none() {
             self.fetch(fetch, Then::Manual, cx);
         }
+    }
+
+    /// Plays a sticker's sound in its bubble, downloading the sticker
+    /// and its sound first if either is missing. The sound is its own
+    /// file beside the sticker, so one already here plays at once and
+    /// one missing alone is fetched alone.
+    pub(crate) fn open_sticker_sound(&mut self, fetch: Fetch, cx: &mut Context<Self>) {
+        let Some(sound_path) = fetch.sound_path_in(&self.media_dir) else {
+            return;
+        };
+        if sound_path.exists() {
+            cx.emit(SoundReady {
+                message_id: fetch.message_id,
+                file: sound_path,
+            });
+            return;
+        }
+        if self.saved_file(&fetch).is_none() {
+            // Neither is here: one download brings both.
+            self.fetch(fetch, Then::PlaySound, cx);
+            return;
+        }
+        self.fetch_sound(fetch, sound_path, cx);
+    }
+
+    /// Downloads only a sticker's sound, for a sticker already here
+    /// whose sound is not: fetched before sounds were kept, or its
+    /// download failed while the sticker's landed.
+    fn fetch_sound(&mut self, fetch: Fetch, sound_path: PathBuf, cx: &mut Context<Self>) {
+        let Some(sound) = fetch.media.sound.clone() else {
+            return;
+        };
+        // One fetch per sticker at a time, keyed apart from the
+        // sticker's own so the two never wait on each other.
+        let key = format!("{}\u{1}sound", fetch.message_id);
+        if self.fetching.contains_key(&key) {
+            return;
+        }
+        self.fetching.insert(key.clone(), Vec::new());
+        let protocol = self.protocol.read(cx);
+        // A tap asked for it, so an expired link is uploaded again by
+        // the sender's phone, as a tap on any old file does.
+        let downloading: Task<Result<Vec<u8>, ActionError>> = if sound.link_expired() {
+            let recovering = protocol.recover(ContentKind::Audio, *sound, fetch.origin, cx);
+            cx.background_spawn(async move { recovering.await.map(|(bytes, _)| bytes) })
+        } else {
+            protocol.download(ContentKind::Audio, *sound, cx)
+        };
+        let message_id = fetch.message_id;
+        cx.spawn(async move |this, cx| {
+            let saved = match downloading.await {
+                Ok(bytes) => {
+                    let path = sound_path.clone();
+                    cx.background_spawn(async move { save(&path, &bytes) })
+                        .await
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            let _ = this.update(cx, |log, cx| {
+                log.fetching.remove(&key);
+                match saved {
+                    Ok(()) => cx.emit(SoundReady {
+                        message_id,
+                        file: sound_path,
+                    }),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not download a sticker's sound");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Copies an attachment to `dest`, downloading it first if needed.
@@ -103,7 +178,7 @@ impl MessageLog {
             .map(Path::to_owned)
             .or_else(|| self.saved_file(&fetch));
         match on_disk {
-            Some(file) => Self::finish(fetch.kind, fetch.message_id, file, then, cx),
+            Some(file) => Self::finish(fetch.kind, fetch.message_id, file, None, then, cx),
             None => self.fetch(fetch, then, cx),
         }
     }
@@ -113,11 +188,17 @@ impl MessageLog {
         kind: ContentKind,
         message_id: String,
         file: PathBuf,
+        sound: Option<PathBuf>,
         then: Then,
         cx: &mut Context<Self>,
     ) {
         match then {
             Then::Keep | Then::Manual => {}
+            Then::PlaySound => {
+                if let Some(file) = sound.filter(|file| file.exists()) {
+                    cx.emit(SoundReady { message_id, file });
+                }
+            }
             Then::Open => Self::reveal(kind, message_id, file, cx),
             Then::ShowInFolder => cx.reveal_path(&file),
             Then::OpenExternal => cx.open_with_system(&file),
@@ -222,6 +303,28 @@ impl MessageLog {
         let retry = background.then(|| fetch.clone());
         let path = self.download_target(&fetch);
         let protocol = self.protocol.read(cx);
+        // A sticker's sound travels with it: fetched beside the sticker
+        // so the badge plays at once, and never holding the sticker up
+        // when it fails. One already here is not fetched again, and an
+        // expired one waits for a tap rather than asking the sender's
+        // phone to upload it again for every chat shown.
+        let sound_path = fetch.sound_path_in(&self.media_dir);
+        let sound_downloading = match (&fetch.media.sound, &sound_path) {
+            (Some(sound), Some(path))
+                if !path.exists() && !(background && sound.link_expired()) =>
+            {
+                let protocol = self.protocol.read(cx);
+                let sound = (**sound).clone();
+                Some(if sound.link_expired() {
+                    let recovering =
+                        protocol.recover(ContentKind::Audio, sound, fetch.origin.clone(), cx);
+                    cx.background_spawn(async move { recovering.await.map(|(bytes, _)| bytes) })
+                } else {
+                    protocol.download(ContentKind::Audio, sound, cx)
+                })
+            }
+            _ => None,
+        };
         // An expired link cannot serve the file; the phone that sent it is
         // asked to upload it again, as a tap does in the phone app.
         let downloading: Task<Result<Downloaded, ActionError>> = if fetch.media.link_expired() {
@@ -252,6 +355,19 @@ impl MessageLog {
                 }
                 Err(error) => Err(error.to_string()),
             };
+            if let (Some(sound_downloading), Some(sound_path)) = (sound_downloading, &sound_path) {
+                let heard = match sound_downloading.await {
+                    Ok(bytes) => {
+                        let path = sound_path.clone();
+                        cx.background_spawn(async move { save(&path, &bytes) })
+                            .await
+                    }
+                    Err(error) => Err(error.to_string()),
+                };
+                if let Err(error) = heard {
+                    tracing::warn!(%error, "could not download a sticker's sound");
+                }
+            }
             let _ = this.update(cx, |log, cx| {
                 log.receiving.remove(&message_id);
                 // Done: the task ends on its own, no longer stoppable.
@@ -272,7 +388,9 @@ impl MessageLog {
                     return;
                 }
                 match saved {
-                    Ok(direct_path) => log.saved(kind, &message_id, &path, direct_path, cx),
+                    Ok(direct_path) => {
+                        log.saved(kind, &message_id, &path, sound_path, direct_path, cx)
+                    }
                     // Stays in `fetching` so a failing file is not retried on
                     // every refresh, until the connection comes back; what
                     // waited on it is dropped.
@@ -321,6 +439,7 @@ impl MessageLog {
         kind: ContentKind,
         message_id: &str,
         path: &Path,
+        sound: Option<PathBuf>,
         direct_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -333,7 +452,14 @@ impl MessageLog {
         }));
         self.media_arrived(kind, message_id, path.to_owned());
         for then in waiting {
-            Self::finish(kind, message_id.to_owned(), path.to_owned(), then, cx);
+            Self::finish(
+                kind,
+                message_id.to_owned(),
+                path.to_owned(),
+                sound.clone(),
+                then,
+                cx,
+            );
         }
     }
 

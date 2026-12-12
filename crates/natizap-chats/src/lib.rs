@@ -6,9 +6,13 @@
 
 mod actions;
 mod book;
+mod crm;
 mod filters;
+mod follow_ups;
 mod i18n;
 mod keys;
+mod label_settings;
+mod label_sync;
 mod labels;
 mod list;
 mod picker;
@@ -18,8 +22,10 @@ mod sync;
 mod typing;
 mod view;
 
+pub use crm::{CrmEntry, CrmTag, FollowUp, FollowUpDue};
 pub use i18n::PT_BR;
 pub use keys::{GO_TO_CHAT, NEW_CHAT, hotkeys};
+pub use label_settings::LabelSettings;
 pub use list::{ChatList, ChatRow};
 pub use picker::{ChatPicker, ChatsPicked, PickerDismissed};
 pub use switcher::{ChatSwitcher, NewChat, PersonChosen, SwitchChat};

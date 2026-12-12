@@ -209,6 +209,14 @@ impl RenderOnce for Button {
             .when_some(self.tooltip, |button, text| {
                 button.tooltip(Tooltip::text(text))
             })
+            // A button's double click is its own: it does not reach
+            // a parent that replies, drags or closes on one. A
+            // single press still bubbles as it always has.
+            .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+                if event.click_count >= 2 {
+                    cx.stop_propagation();
+                }
+            })
             .when_some(self.on_click, |button, handler| button.on_click(handler))
             .when_some(self.icon, |button, icon| {
                 button.child(

@@ -5,7 +5,7 @@ use gpui::Focusable as _;
 use gpui::prelude::*;
 use gpui::{Context, Div, Entity, FontWeight, SharedString, Task, Window, div, px, rgb};
 use natizap_ui::theme::{ActiveTheme as _, Theme};
-use natizap_ui::{Button, ButtonVariant, Switch, Tr as _, separator};
+use natizap_ui::{BlurMode, Button, ButtonVariant, Switch, Tr as _, separator};
 
 use crate::field::{PasswordEntered, PasswordField};
 use crate::keeper::{AppLock, LockAfter, SHORTEST_PASSWORD};
@@ -172,6 +172,37 @@ impl LockSettings {
             )
     }
 
+    /// How much of the chats is blurred until hovered, and the panic
+    /// shortcut that blurs everything at once.
+    fn blur_section(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
+        let chosen = self.lock.read(cx).blur_mode();
+        section(theme, cx.tr("Privacy blur"))
+            .child(row(
+                cx.tr("Blur chats until you hover them"),
+                cx.tr(
+                    "Names, previews and messages hide behind soft bars and return                      while the pointer rests on them. Ctrl+Shift+H blurs everything                      at once, and again to show it.",
+                ),
+                theme,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(BlurMode::ALL.into_iter().map(|mode| {
+                        Button::new(SharedString::from(format!("blur-{mode:?}")))
+                            .label(cx.tr(mode.label()))
+                            .variant(ButtonVariant::Secondary)
+                            .selected(mode == chosen)
+                            .on_click(cx.listener(move |settings, _, _, cx| {
+                                settings
+                                    .lock
+                                    .update(cx, |lock, cx| lock.set_blur_mode(mode, cx));
+                            }))
+                    })),
+            )
+    }
+
     fn when_section(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
         let chosen = self.lock.read(cx).lock_after();
         section(theme, cx.tr("Lock when natizap is in the background"))
@@ -258,6 +289,8 @@ impl Render for LockSettings {
                 page.child(div().px_5().py_1().child(separator(theme)))
                     .child(self.when_section(theme, cx))
             })
+            .child(div().px_5().py_1().child(separator(theme)))
+            .child(self.blur_section(theme, cx))
     }
 }
 

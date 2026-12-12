@@ -4,8 +4,10 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, SharedString, Window};
+use natizap_chats::{CrmEntry, CrmTag};
 use natizap_contacts::{
-    ChatSettings, ChatSummary, ChatWanted, DisappearingChosen, MediaRequested, MuteToggled,
+    ChatSettings, ChatSummary, ChatWanted, ContactNotes, ContactNotesChanged,
+    ContactNotesExportRequested, ContactTag, DisappearingChosen, MediaRequested, MuteToggled,
     PersonOpened, ProfileClosed, ProfilePanel, StarredRequested, Tile, TileOpened,
 };
 use natizap_messages::{ConversationView, OpenChat, ProfileRequested};
@@ -90,7 +92,7 @@ impl Root {
         .detach();
         let names = Arc::clone(self.chats.read(cx).names());
         panel.update(cx, |panel, cx| panel.set_names(names, cx));
-        self.fill_profile(&panel, chat, title, cx);
+        self.fill_profile(&panel, chat, seen_as, title, cx);
         self.profile = Some(panel);
         self.show_upcoming(cx);
         cx.notify();
@@ -141,9 +143,34 @@ impl Root {
         &self,
         panel: &Entity<ProfilePanel>,
         chat: &ChatId,
+        seen_as: &ChatId,
         title: SharedString,
         cx: &mut Context<Self>,
     ) {
+        // Notes and follow-ups kept on this computer, even for someone
+        // with no chat in the list yet, such as a group member.
+        if !chat.is_group() {
+            let notes = self
+                .chats
+                .read(cx)
+                .crm_entry(&[chat.clone(), seen_as.clone()])
+                .map(contact_notes);
+            panel.update(cx, |panel, cx| panel.set_contact_notes(notes, cx));
+            let kept_under = chat.clone();
+            cx.subscribe(panel, move |root, _, changed: &ContactNotesChanged, cx| {
+                let entry = crm_entry(&changed.0);
+                root.chats.update(cx, |chats, cx| {
+                    chats.save_crm(&kept_under, entry);
+                    cx.notify();
+                });
+                root.chat_list.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+            cx.subscribe(panel, |root, _, _: &ContactNotesExportRequested, cx| {
+                root.chats.update(cx, |chats, cx| chats.export_crm_csv(cx));
+            })
+            .detach();
+        }
         let Some(row) = self
             .chats
             .read(cx)
@@ -154,6 +181,20 @@ impl Root {
         else {
             return;
         };
+        if chat.is_group() {
+            // Who last wrote, from the history on this computer, for
+            // the group tools' inactive members.
+            let reading = self
+                .messages
+                .read(cx)
+                .last_active(row.addresses.to_vec(), cx);
+            let shown = panel.clone();
+            cx.spawn(async move |_, cx| {
+                let last_active = reading.await;
+                shown.update(cx, |panel, cx| panel.set_last_active(last_active, cx));
+            })
+            .detach();
+        }
         let settings = ChatSettings {
             muted: row.muted,
             disappearing: row.disappearing,
@@ -217,5 +258,47 @@ impl Root {
             chats.read(cx).set_disappearing(&id, *timer, cx);
         })
         .detach();
+    }
+}
+
+/// The chat list's entry as the profile panel shows it.
+fn contact_notes(entry: CrmEntry) -> ContactNotes {
+    ContactNotes {
+        notes: entry.notes,
+        tags: entry
+            .tags
+            .into_iter()
+            .map(|tag| ContactTag {
+                name: tag.name,
+                color: tag.color,
+            })
+            .collect(),
+        company: entry.company,
+        role: entry.role,
+        site: entry.site,
+        follow_up_at: entry.follow_up_at,
+        no_reply_days: entry.no_reply_days,
+        last_outgoing_at: entry.last_outgoing_at,
+    }
+}
+
+/// The profile panel's notes as the chat list keeps them.
+fn crm_entry(notes: &ContactNotes) -> CrmEntry {
+    CrmEntry {
+        notes: notes.notes.clone(),
+        tags: notes
+            .tags
+            .iter()
+            .map(|tag| CrmTag {
+                name: tag.name.clone(),
+                color: tag.color.clone(),
+            })
+            .collect(),
+        company: notes.company.clone(),
+        role: notes.role.clone(),
+        site: notes.site.clone(),
+        follow_up_at: notes.follow_up_at,
+        no_reply_days: notes.no_reply_days,
+        last_outgoing_at: notes.last_outgoing_at,
     }
 }

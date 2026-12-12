@@ -119,7 +119,9 @@ impl Export {
         let mut taken: HashSet<String> = HashSet::new();
         let mut lines = Vec::with_capacity(messages.len());
         for message in &messages {
-            let file = if options.include_media {
+            // What opens only once is never copied out, downloaded
+            // or not; its line says only what kind it was.
+            let file = if options.include_media && message.view_once.is_none() {
                 message
                     .media_file
                     .as_deref()

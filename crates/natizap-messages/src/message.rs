@@ -224,6 +224,11 @@ pub(crate) enum MessageChange {
     /// A view-once message was opened here and closed: it cannot be opened
     /// again. Matched by id.
     OpenedOnce { message_id: String },
+    /// A downloaded attachment's file was deleted from this computer
+    /// (the storage page): every recorded path to it is cleared, so
+    /// its messages show as not downloaded and can be fetched again.
+    /// Matched by the file's path, which forwards share.
+    MediaForgotten { file: PathBuf },
 }
 
 /// One reaction on a message.
@@ -253,7 +258,8 @@ impl MessageChange {
             | Self::Pinned { .. }
             | Self::Voted { .. }
             | Self::VoteArrived(_)
-            | Self::OpenedOnce { .. } => None,
+            | Self::OpenedOnce { .. }
+            | Self::MediaForgotten { .. } => None,
         }
     }
 }

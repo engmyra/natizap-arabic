@@ -2,7 +2,7 @@
 //! bubble, albums of them in a grid, and stickers with no bubble at all.
 
 use gpui::prelude::*;
-use gpui::{App, Corners, Div, Edges, FontWeight, Pixels, WeakEntity, div, px, rgb, svg};
+use gpui::{App, Corners, Div, Edges, FontWeight, Pixels, Stateful, WeakEntity, div, px, rgb, svg};
 use natizap_ui::theme::{ActiveTheme as _, DISPLAY_FONT, Theme};
 use natizap_ui::{Icon, Tooltip, Tr as _};
 
@@ -16,6 +16,7 @@ use crate::media_view::{CAPSULE_INSET, PICTURE_CORNER, capsule, render_media};
 use crate::rich_text::{TextFocus, rich_text};
 use crate::selection::selectable;
 use crate::view::ConversationView;
+use crate::voice::VoiceState;
 
 /// A sticker, as the phone shows it: no bubble, just the sticker, with
 /// its author's name above it in groups and its time on a capsule over
@@ -26,6 +27,7 @@ pub(super) fn sticker_bubble(
     meta: Div,
     view: &WeakEntity<ConversationView>,
     downloading: Option<Download>,
+    sound: Option<&VoiceState>,
     theme: Theme,
     cx: &App,
 ) -> Div {
@@ -53,8 +55,78 @@ pub(super) fn sticker_bubble(
                     theme,
                     cx,
                 ))
+                .children(sound_badge(media, view, sound, theme, cx))
                 .child(time_capsule(meta, theme).bottom_0().right_0()),
         )
+}
+
+/// A sticker's speaker badge, over its corner away from the time, when
+/// the sticker carries a sound: a click plays or pauses it, and while
+/// it plays the badge fills with the accent and shows pause. Nothing
+/// for a sticker without a sound, or a video note sharing this shape.
+fn sound_badge(
+    media: &MediaView,
+    view: &WeakEntity<ConversationView>,
+    sound: Option<&VoiceState>,
+    theme: Theme,
+    cx: &App,
+) -> Option<Stateful<Div>> {
+    let carried = media.fetch.media.sound.as_deref()?;
+    let playing = sound.is_some_and(|sound| sound.playing);
+    let loading = sound.is_some_and(|sound| sound.loading);
+    let icon = if loading {
+        Icon::Clock
+    } else if playing {
+        Icon::Pause
+    } else if sound.is_some() {
+        Icon::Play
+    } else {
+        Icon::Volume
+    };
+    let (view, media) = (view.clone(), media.clone());
+    Some(
+        capsule(theme)
+            .id("sticker-sound")
+            .absolute()
+            .bottom(px(CAPSULE_INSET))
+            .left(px(CAPSULE_INSET))
+            .h(px(28.0))
+            .px(px(9.0))
+            .cursor_pointer()
+            .when(playing, |badge| {
+                badge
+                    .bg(rgb(theme.accent))
+                    .text_color(rgb(theme.accent_ink))
+            })
+            .hover(|badge| badge.opacity(0.88))
+            .tooltip(Tooltip::text(cx.tr(if playing {
+                "Pause sticker sound"
+            } else {
+                "Play sticker sound"
+            })))
+            .on_click(move |_, _, cx| {
+                // The sticker under it would play or open on the same
+                // click, toggling twice.
+                cx.stop_propagation();
+                let _ = view.update(cx, |view, cx| view.toggle_sticker_sound(&media, cx));
+            })
+            .child(
+                svg()
+                    .path(icon.path())
+                    .size(px(15.0))
+                    .text_color(rgb(if playing {
+                        theme.accent_ink
+                    } else {
+                        theme.text
+                    })),
+            )
+            .children(
+                carried
+                    .seconds
+                    .filter(|seconds| *seconds > 0)
+                    .map(|seconds| format!("{}:{:02}", seconds / 60, seconds % 60)),
+            ),
+    )
 }
 
 /// The time over a picture: a small capsule of dark glass, readable on
@@ -82,18 +154,36 @@ pub(super) fn picture_bubble(
 ) -> Div {
     let theme = *cx.theme();
     let fill = Fill::of(bubble);
-    // Not here yet and not on its way: a small download button in the
-    // corner away from the time. While it downloads the ring over the
-    // picture shows the progress and stops it; once it is here the
-    // button goes, the menu keeping save and show-in-folder.
-    let button = (downloading.is_none() && !on_disk(media) && !media.fetch.view_once).then(|| {
+    // A small button in the corner away from the time, shown while
+    // the pointer is over the bubble: Download while the picture is
+    // not here, Save as once it is, copying the file already on
+    // disk (in the chosen download folder or natizap's own) without
+    // fetching it again. While it downloads the ring over the
+    // picture shows the progress and stops it instead.
+    let button = (downloading.is_none() && !media.fetch.view_once).then(|| {
         let (view, media) = (view.clone(), media.clone());
-        download_disc(theme)
-            .id("media-download")
-            .tooltip(Tooltip::text(cx.tr("Download")))
+        let here = on_disk(&media);
+        download_disc(theme, if here { Icon::Archive } else { Icon::Download })
+            .id(if here { "media-save" } else { "media-download" })
+            .tooltip(Tooltip::text(cx.tr(if here {
+                "Save as…"
+            } else {
+                "Download"
+            })))
+            .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+                if event.click_count >= 2 {
+                    cx.stop_propagation();
+                }
+            })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                let _ = view.update(cx, |view, cx| view.download_media(&media, cx));
+                let _ = view.update(cx, |view, cx| {
+                    if here {
+                        ConversationView::save_media_as(&media, cx);
+                    } else {
+                        view.download_media(&media, cx);
+                    }
+                });
             })
     });
     let picture = div()
@@ -179,8 +269,11 @@ pub(super) fn album_bubble(
             })
     };
     // What is not here yet, and how far what is downloading got: a
-    // compact glass pill in the corner away from the time, gone once
-    // every picture is here.
+    // compact glass pill in the corner away from the time, shown
+    // while the pointer is over the bubble (and while a download
+    // runs, for its progress). Once every picture is here it stays
+    // as Save all, copying the files on disk into a chosen folder
+    // without fetching them again.
     let remaining = pictures.iter().filter(|media| !on_disk(media)).count();
     let (received, size) = pictures
         .iter()
@@ -188,15 +281,21 @@ pub(super) fn album_bubble(
         .fold((0u64, 0u64), |(received, size), download| {
             (received + download.received, size + download.size)
         });
-    let download_all = (remaining > 0).then(|| {
+    let download_all = Some({
         let (view, bubble) = (view.clone(), bubble.clone());
         let label = if size > 0 {
             format!("{}%", received.min(size) * 100 / size)
-        } else {
+        } else if remaining > 0 {
             remaining.to_string()
+        } else {
+            pictures.len().to_string()
         };
         div()
-            .id("album-download-all")
+            .id(if remaining > 0 {
+                "album-download-all"
+            } else {
+                "album-save-all"
+            })
             .absolute()
             .top(px(CAPSULE_INSET))
             .right(px(CAPSULE_INSET))
@@ -209,15 +308,40 @@ pub(super) fn album_bubble(
             .bg(theme.scrim)
             .map(|pill| theme.glass_low(pill))
             .cursor_pointer()
+            .when(size == 0, |pill| {
+                pill.invisible().group_hover("bubble", Styled::visible)
+            })
             .hover(|pill| pill.bg(rgb(theme.raised)))
-            .tooltip(Tooltip::text(cx.tr("Download all")))
+            .tooltip(Tooltip::text(cx.tr(if remaining > 0 {
+                "Download all"
+            } else {
+                "Save all…"
+            })))
+            .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+                if event.click_count >= 2 {
+                    cx.stop_propagation();
+                }
+            })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                let _ = view.update(cx, |view, cx| view.download_album(&bubble, cx));
+                let _ = view.update(cx, |view, cx| {
+                    if remaining > 0 {
+                        view.download_album(&bubble, cx);
+                    } else {
+                        view.save_album(&bubble, cx);
+                    }
+                });
             })
             .child(
                 svg()
-                    .path(Icon::Download.path())
+                    .path(
+                        if remaining > 0 {
+                            Icon::Download
+                        } else {
+                            Icon::Archive
+                        }
+                        .path(),
+                    )
                     .size(px(15.0))
                     .text_color(rgb(theme.text)),
             )
@@ -402,9 +526,10 @@ fn framed(
 /// Side of a picture's download button.
 const DOWNLOAD_DISC: f32 = 28.0;
 
-/// A small circular glass download button for a picture's top corner,
-/// away from its time and caption.
-fn download_disc(theme: Theme) -> Div {
+/// A small circular glass button for a picture's top corner, away
+/// from its time and caption, shown while the pointer is over the
+/// bubble: `icon` says whether it downloads or saves.
+fn download_disc(theme: Theme, icon: Icon) -> Div {
     div()
         .absolute()
         .top(px(CAPSULE_INSET))
@@ -417,10 +542,12 @@ fn download_disc(theme: Theme) -> Div {
         .bg(theme.scrim)
         .map(|disc| theme.glass_low(disc))
         .cursor_pointer()
+        .invisible()
+        .group_hover("bubble", Styled::visible)
         .hover(|disc| disc.bg(rgb(theme.raised)))
         .child(
             svg()
-                .path(Icon::Download.path())
+                .path(icon.path())
                 .size(px(15.0))
                 .text_color(rgb(theme.text)),
         )

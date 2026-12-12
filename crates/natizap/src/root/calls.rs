@@ -118,7 +118,7 @@ impl Root {
             return;
         }
         let options = crate::window_options(
-            "natizap call",
+            "YAYAChats call",
             size(px(360.0), px(520.0)),
             size(px(280.0), px(380.0)),
             cx,

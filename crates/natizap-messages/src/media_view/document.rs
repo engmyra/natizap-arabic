@@ -92,6 +92,12 @@ pub(super) fn card(
         .overflow_hidden()
         .bg(rgb(theme.deep))
         .map(pressable)
+        .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+            // A control's own double click is not the row's reply.
+            if event.click_count >= 2 {
+                cx.stop_propagation();
+            }
+        })
         .on_click(open(media, view))
         .children(first_page(media, theme))
         .child(row)

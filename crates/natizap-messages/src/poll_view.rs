@@ -90,6 +90,12 @@ pub(crate) fn poll_view(
                     let view = view.clone();
                     row.cursor_pointer()
                         .hover(|row| row.opacity(0.85))
+                        .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+                            // A control's own double click is not the row's reply.
+                            if event.click_count >= 2 {
+                                cx.stop_propagation();
+                            }
+                        })
                         .on_click(move |_, _, cx| {
                             let (ballot, options) = (ballot.clone(), options.clone());
                             let _ = view.update(cx, |view, cx| view.vote(&ballot, options, cx));
@@ -196,6 +202,12 @@ fn footer(
                     .text_color(rgb(theme.accent))
                     .cursor_pointer()
                     .hover(|link| link.opacity(0.8))
+                    .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+                        // A control's own double click is not the row's reply.
+                        if event.click_count >= 2 {
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_click(move |_, _, cx| {
                         let poll = poll.clone();
                         let _ = view.update(cx, |view, cx| view.show_votes(poll, cx));

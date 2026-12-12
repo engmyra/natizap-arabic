@@ -406,6 +406,7 @@ mod tests {
             disappearing: None,
             auto_download: None,
             snoozed_until: None,
+            blurred: false,
             locked: false,
         }
     }

@@ -43,13 +43,17 @@ pub struct Media {
     /// A video note: a short round video, recorded with the camera, that
     /// plays inside a circle.
     pub round: bool,
+    /// A sticker's sound: WhatsApp sends it as a separate audio file
+    /// beside the sticker image, never inside it. Only stickers carry
+    /// one, and its own `sound` is always empty.
+    pub sound: Option<Box<Media>>,
     /// Where the encrypted file lives on WhatsApp's servers.
     pub direct_path: String,
-    /// Key to decrypt the file.
+    /// Key to decrypt the file; empty for unencrypted channel media.
     pub media_key: Vec<u8>,
     /// Hash of the decrypted file.
     pub file_sha256: Vec<u8>,
-    /// Hash of the encrypted file.
+    /// Hash of the encrypted file; empty for unencrypted channel media.
     pub file_enc_sha256: Vec<u8>,
 }
 
@@ -127,9 +131,14 @@ impl Media {
                     mime: $m.mimetype.clone(),
                     size: $m.file_length,
                     direct_path: $m.direct_path.clone()?,
-                    media_key: $m.media_key.clone()?,
-                    file_sha256: $m.file_sha256.clone()?,
-                    file_enc_sha256: $m.file_enc_sha256.clone()?,
+                    // Channel (newsletter) media is not encrypted: it
+                    // carries no key and no encrypted hash, only where
+                    // the plain file lives and its hash. Requiring the
+                    // key here dropped the whole attachment, thumbnail
+                    // included, so channel photos never showed.
+                    media_key: $m.media_key.clone().unwrap_or_default(),
+                    file_sha256: $m.file_sha256.clone().unwrap_or_default(),
+                    file_enc_sha256: $m.file_enc_sha256.clone().unwrap_or_default(),
                     ..Self::default()
                 }
             };
@@ -175,12 +184,34 @@ impl Media {
                 width: m.width,
                 height: m.height,
                 thumbnail: m.png_thumbnail.clone(),
+                sound: sticker_sound(m),
                 ..locator!(m)
             })
         } else {
             None
         }
     }
+}
+
+/// The sound a sticker message carries, when it carries one that can be
+/// downloaded. A sticker whose sound cannot be fetched still shows.
+fn sticker_sound(sticker: &wa::message::StickerMessage) -> Option<Box<Media>> {
+    use wa::__buffa::oneof::message::sticker_message::Audio;
+
+    let Some(Audio::AudioMessage(audio)) = sticker.audio.as_ref() else {
+        return None;
+    };
+    Some(Box::new(Media {
+        mime: audio.mimetype.clone(),
+        size: audio.file_length,
+        seconds: audio.seconds,
+        waveform: audio.waveform.clone(),
+        direct_path: audio.direct_path.clone()?,
+        media_key: audio.media_key.clone()?,
+        file_sha256: audio.file_sha256.clone()?,
+        file_enc_sha256: audio.file_enc_sha256.clone()?,
+        ..Media::default()
+    }))
 }
 
 /// What WhatsApp needs to fetch and decrypt `media`.
@@ -192,15 +223,26 @@ fn params(kind: ContentKind, media: Media) -> Result<DownloadParams, ActionError
         ContentKind::Sticker => MediaType::Sticker,
         _ => MediaType::Document,
     };
-    DownloadParams::encrypted(
-        media.direct_path,
-        &media.media_key,
-        &media.file_sha256,
-        &media.file_enc_sha256,
-        media.size.unwrap_or_default(),
-        media_type,
-    )
-    .map_err(|error| ActionError::Rejected(error.to_string()))
+    // No key means the file sits on the server unencrypted, as channel
+    // media does; asking for it as encrypted would be refused.
+    let params = if media.media_key.is_empty() && media.file_enc_sha256.is_empty() {
+        DownloadParams::plaintext(
+            media.direct_path,
+            &media.file_sha256,
+            media.size.unwrap_or_default(),
+            media_type,
+        )
+    } else {
+        DownloadParams::encrypted(
+            media.direct_path,
+            &media.media_key,
+            &media.file_sha256,
+            &media.file_enc_sha256,
+            media.size.unwrap_or_default(),
+            media_type,
+        )
+    };
+    params.map_err(|error| ActionError::Rejected(error.to_string()))
 }
 
 pub(crate) async fn download(
@@ -360,6 +402,29 @@ mod tests {
         );
         assert_eq!(expires_at("/v/t62.15575-24/1_2_n.enc?ccb=11-4"), None);
         assert_eq!(expires_at("/mms/image/abc"), None);
+    }
+
+    #[test]
+    fn channel_media_without_a_key_downloads_as_plaintext() {
+        use super::params;
+        use crate::ContentKind;
+
+        // A channel photo: where it lives and its hash, no key at all.
+        let plain = Media {
+            direct_path: "/v/t62/channel.jpg".into(),
+            file_sha256: vec![7; 32],
+            ..Media::default()
+        };
+        assert!(params(ContentKind::Photo, plain).is_ok());
+        // A chat photo keeps needing its key and both hashes.
+        let sealed = Media {
+            direct_path: "/v/t62/chat.enc".into(),
+            media_key: vec![1; 32],
+            file_sha256: vec![7; 32],
+            file_enc_sha256: vec![9; 32],
+            ..Media::default()
+        };
+        assert!(params(ContentKind::Photo, sealed).is_ok());
     }
 
     #[test]

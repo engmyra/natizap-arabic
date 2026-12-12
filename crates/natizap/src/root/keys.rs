@@ -42,6 +42,7 @@ impl Root {
             .on_action(cx.listener(|root, _: &GoBack, _, cx| root.go_back(cx)))
             .on_action(cx.listener(|root, _: &GoForward, _, cx| root.go_forward(cx)))
             .on_action(cx.listener(Self::lock_now))
+            .on_action(cx.listener(Self::toggle_blur))
             .on_action(cx.listener(Self::toggle_focus))
             .on_action(Self::go_to::<ShowChats>(Place::Chats, cx))
             .on_action(Self::go_to::<ShowStatus>(Place::Status, cx))
@@ -70,9 +71,11 @@ impl Root {
                 if event.keystroke.key != "escape" {
                     return;
                 }
-                // What lies over everything closes first.
-                let closed =
-                    std::mem::take(&mut root.shortcuts_shown) || root.settings.take().is_some();
+                // What lies over everything closes first, then a chat's
+                // menu and its flyout, wherever the keyboard is.
+                let closed = std::mem::take(&mut root.shortcuts_shown)
+                    || root.settings.take().is_some()
+                    || root.chat_list.update(cx, |list, cx| list.close_menu(cx));
                 if closed {
                     cx.stop_propagation();
                     cx.notify();

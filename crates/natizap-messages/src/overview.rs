@@ -1,6 +1,7 @@
 //! What a chat holds, as its profile sums it up: media and starred
 //! messages.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -96,4 +97,17 @@ fn tile(message: &Message) -> MediaTile {
         length,
         media: media_view(message),
     }
+}
+
+/// When each sender in `chats` last wrote, from the store at `path`:
+/// the history on this computer only. Blocks on the database; run it
+/// off the UI thread.
+pub(crate) fn read_last_active(path: &Path, chats: &[ChatId]) -> HashMap<ChatId, i64> {
+    let read = || -> rusqlite::Result<HashMap<ChatId, i64>> {
+        MessageStore::open(path)?.last_active(chats)
+    };
+    read().unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not read who last wrote in the chat");
+        HashMap::new()
+    })
 }

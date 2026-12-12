@@ -64,6 +64,9 @@ pub(crate) struct Chat {
     /// Snoozed on this computer until this Unix time: out of the list,
     /// in the Snoozed folder, and silent. Local only.
     pub(crate) snoozed_until: Option<i64>,
+    /// Blurred on this computer: its name, preview and messages hide
+    /// until hovered. Local only.
+    pub(crate) blurred: bool,
 }
 
 impl Chat {
@@ -82,6 +85,7 @@ impl Chat {
             locked: false,
             auto_download: None,
             snoozed_until: None,
+            blurred: false,
             disappearing: None,
         }
     }
@@ -128,6 +132,7 @@ impl Chat {
         self.locked |= other.locked;
         self.auto_download = self.auto_download.or(other.auto_download);
         self.snoozed_until = self.snoozed_until.max(other.snoozed_until);
+        self.blurred |= other.blurred;
     }
 }
 
@@ -213,6 +218,8 @@ pub(crate) enum ChatChange {
     AutoDownload(ChatId, Option<bool>),
     /// Snoozed on this computer until the given Unix time, or woken.
     Snoozed(ChatId, Option<i64>),
+    /// Blurred on this computer, or shown again.
+    Blurred(ChatId, bool),
 }
 
 /// What changed since the last [`ChatBook::take_dirty`], for persistence.
@@ -325,6 +332,9 @@ impl ChatBook {
             }
             ChatChange::Snoozed(id, until) => {
                 self.update(&id, |chat| chat.snoozed_until = until);
+            }
+            ChatChange::Blurred(id, blurred) => {
+                self.update(&id, |chat| chat.blurred = blurred);
             }
             ChatChange::Read(id, read) => self.update(&id, |chat| {
                 if read {

@@ -24,6 +24,7 @@ mod fanout;
 mod group;
 mod group_admin;
 mod i18n;
+mod labels;
 mod link;
 mod live_call;
 mod markup;
@@ -57,6 +58,7 @@ pub use encryption::SecurityCode;
 pub use group::{GroupInfo, Member, Role};
 pub use group_admin::{GROUP_DESCRIPTION_LIMIT, GROUP_NAME_LIMIT, GroupRule, MemberChange};
 pub use i18n::PT_BR;
+pub use labels::PhoneLabel;
 pub use link::LinkPreview;
 pub use live_call::{
     CallEnd, CallProgress, LiveCall, MediaCounts, Ring, RingChange, Rings, VOICE_FRAME, VOICE_RATE,

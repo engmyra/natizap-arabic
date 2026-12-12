@@ -172,6 +172,11 @@ fn render_bubble(
                             .id(SharedString::from(format!("sender-{}", bubble.id)))
                             .cursor_pointer()
                             .hover(|picture| picture.opacity(0.8))
+                            .on_mouse_down(MouseButton::Left, |event, _, cx| {
+                                if event.click_count >= 2 {
+                                    cx.stop_propagation();
+                                }
+                            })
                             .on_click(open_author(sender, view))
                             .child(avatar(
                                 sender.id.as_str(),
@@ -192,7 +197,6 @@ fn render_bubble(
         }
     };
     let message = div()
-        .on_mouse_down(MouseButton::Left, double_click)
         .max_w(relative(0.72))
         .flex()
         .flex_col()
@@ -210,13 +214,21 @@ fn render_bubble(
         .when(!bubble.reactions.is_empty(), |message| {
             message.child(reaction_chips(bubble, theme))
         });
-    let actions = if reacting {
-        quick_reactions(bubble, view, theme, cx).into_any_element()
-    } else if focus.choosing {
-        div().into_any_element()
-    } else {
-        hover_actions(bubble, view, cx).into_any_element()
-    };
+    // The hover and reaction buttons keep their own double clicks:
+    // they are not the row's reply.
+    let actions = div()
+        .on_mouse_down(MouseButton::Left, |event, _, cx| {
+            if event.click_count >= 2 {
+                cx.stop_propagation();
+            }
+        })
+        .child(if reacting {
+            quick_reactions(bubble, view, theme, cx).into_any_element()
+        } else if focus.choosing {
+            div().into_any_element()
+        } else {
+            hover_actions(bubble, view, cx).into_any_element()
+        });
     let menu = {
         let (view, id) = (view.clone(), bubble.id.clone());
         move |event: &gpui::MouseDownEvent, _: &mut gpui::Window, cx: &mut App| {
@@ -225,9 +237,14 @@ fn render_bubble(
             });
         }
     };
+    // The whole row replies on a double click, the empty space
+    // beside the bubble included; controls inside stop the second
+    // press reaching here, links keep theirs, and while choosing
+    // messages the click marks instead (see `double_clicked`).
     div()
         .id(bubble.id.clone())
         .group("bubble")
+        .on_mouse_down(MouseButton::Left, double_click)
         .on_mouse_down(MouseButton::Right, menu)
         .w_full()
         .flex()
@@ -393,6 +410,11 @@ fn shape(
             meta,
             view,
             shown.download(sticker),
+            shown
+                .voice
+                .playing
+                .as_ref()
+                .filter(|playing| playing.message_id == bubble.id),
             theme,
             cx,
         );
@@ -557,6 +579,11 @@ fn jump_to_quoted(
         .cursor_pointer()
         .hover(|quote| quote.opacity(0.85))
         .active(|quote| quote.opacity(0.7))
+        .on_mouse_down(MouseButton::Left, |event, _, cx| {
+            if event.click_count >= 2 {
+                cx.stop_propagation();
+            }
+        })
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             let _ = view.update(cx, |view, cx| view.go_to_message(&id, cx));
@@ -581,6 +608,11 @@ fn author(
                     .id(SharedString::from(format!("author-{}", bubble.id)))
                     .cursor_pointer()
                     .hover(Styled::underline)
+                    .on_mouse_down(MouseButton::Left, |event, _, cx| {
+                        if event.click_count >= 2 {
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_click(open_author(author, view))
                     .child(name_and_phone(
                         author.name.clone(),

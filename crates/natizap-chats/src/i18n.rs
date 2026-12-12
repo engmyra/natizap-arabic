@@ -88,6 +88,26 @@ pub const PT_BR: Catalog = &[
     ("Create", "Criar"),
     ("Save", "Salvar"),
     (
+        "Synced with your phone · right click edits the label",
+        "Sincronizada com o celular · clique direito edita a etiqueta",
+    ),
+    (
+        "Sync labels with phone",
+        "Sincronizar etiquetas com o celular",
+    ),
+    (
+        "The phone's lists show here, and labels made, renamed, deleted or put on chats here go to the phone. Off, labels stay on this computer. The phone's built-in lists (Unread, Favorites, Groups) are not labels here.",
+        "As listas do celular aparecem aqui, e etiquetas criadas, renomeadas, apagadas ou colocadas em conversas aqui vão para o celular. Desligado, as etiquetas ficam neste computador. As listas próprias do celular (Não lidas, Favoritas, Grupos) não são etiquetas aqui.",
+    ),
+    (
+        "{synced} of {total} labels are on the phone",
+        "{synced} de {total} etiquetas estão no celular",
+    ),
+    (
+        "Send labels to phone now",
+        "Enviar etiquetas ao celular agora",
+    ),
+    (
         "Right click edits the label",
         "Clique direito edita a etiqueta",
     ),
@@ -106,10 +126,12 @@ pub const PT_BR: Catalog = &[
     ("Archive chat", "Arquivar conversa"),
     ("Unarchive chat", "Desarquivar conversa"),
     ("Lock chat", "Trancar conversa"),
+    ("Blur this chat", "Desfocar esta conversa"),
+    ("Unblur this chat", "Mostrar esta conversa"),
     ("Set a password first", "Defina uma senha primeiro"),
     (
-        "Locked chats are guarded by natizap's password. Set one in Settings, under Privacy, then lock this chat.",
-        "As conversas trancadas são protegidas pela senha do natizap. Defina uma em Configurações, em Privacidade, e depois tranque esta conversa.",
+        "Locked chats are guarded by YAYAChats's password. Set one in Settings, under Privacy, then lock this chat.",
+        "As conversas trancadas são protegidas pela senha do YAYAChats. Defina uma em Configurações, em Privacidade, e depois tranque esta conversa.",
     ),
     ("Open Settings", "Abrir Configurações"),
     (
@@ -181,6 +203,24 @@ pub const PT_BR: Catalog = &[
     ("to open", "para abrir"),
     ("to close", "para fechar"),
     ("New chat", "Nova conversa"),
+    // Follow-ups.
+    ("Follow-ups", "Acompanhamentos"),
+    (
+        "No follow-ups: add one from a contact's profile",
+        "Nenhum acompanhamento: adicione um no perfil de um contato",
+    ),
+    ("Overdue", "Atrasados"),
+    ("Due today", "Para hoje"),
+    ("Upcoming", "Próximos"),
+    ("Open", "Abrir"),
+    ("Snooze 1 day", "Adiar 1 dia"),
+    ("Done", "Concluir"),
+    ("Due {date}", "Para {date}"),
+    (
+        "No reply since your last message · due {date}",
+        "Sem resposta desde sua última mensagem · para {date}",
+    ),
+    ("Follow up with {name}", "Acompanhar {name}"),
     // Shortcuts.
     ("Go to a chat", "Ir para uma conversa"),
     ("Previous chat", "Conversa anterior"),

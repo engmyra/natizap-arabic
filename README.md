@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="brand/natizap-wordmark.svg" alt="natizap" width="420">
+  <img src="brand/yayachats-icon.svg" alt="YAYAChats" width="160">
 </p>
 
 <p align="center">
-  A native desktop WhatsApp client, written in Rust with
+  YAYAChats — a native desktop WhatsApp client, modified from [natizap](https://github.com/Murilinho145SG/natizap) (AGPL-3.0-or-later; original copyright notices kept), written in Rust with
   <a href="https://gpui.rs">GPUI</a>, the GPU-accelerated UI framework behind Zed.
 </p>
 

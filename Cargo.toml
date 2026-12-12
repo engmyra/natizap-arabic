@@ -9,7 +9,7 @@ edition = "2024"
 rust-version = "1.100"
 publish = false
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/Murilinho145SG/natizap"
+repository = "https://github.com/engmyra/natizap-arabic"
 
 [workspace.dependencies]
 whisper-rs = { version = "0.16", features = ["tracing_backend"] }

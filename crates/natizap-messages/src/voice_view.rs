@@ -166,6 +166,12 @@ fn play_button(
         .bg(rgb(theme.accent))
         .cursor_pointer()
         .hover(|button| button.opacity(0.9))
+        .on_mouse_down(MouseButton::Left, |event, _, cx| {
+            // A control's own double click is not the row's reply.
+            if event.click_count >= 2 {
+                cx.stop_propagation();
+            }
+        })
         .on_click(toggle)
         .child(glyph)
 }
@@ -209,6 +215,11 @@ fn track(
         .items_center()
         .justify_between()
         .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |event, _, cx| {
+            if event.click_count >= 2 {
+                cx.stop_propagation();
+            }
+        })
         .on_mouse_down(MouseButton::Left, pressed)
         .on_mouse_move(dragged)
         .child(
@@ -299,6 +310,12 @@ fn speed_menu(
                 }))
                 .cursor_pointer()
                 .hover(|pill| pill.bg(rgb(theme.raised)).text_color(rgb(theme.text)))
+                .on_mouse_down(MouseButton::Left, |event, _, cx| {
+                    // A control's own double click is not the row's reply.
+                    if event.click_count >= 2 {
+                        cx.stop_propagation();
+                    }
+                })
                 .on_click(toggle)
                 .child(ui.speed.label()),
         )

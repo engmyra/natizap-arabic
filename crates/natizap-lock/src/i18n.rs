@@ -9,7 +9,7 @@ pub const PT_BR: Catalog = &[
     ("After 15 minutes", "Depois de 15 minutos"),
     ("After 1 hour", "Depois de 1 hora"),
     ("Password", "Senha"),
-    ("natizap is locked", "O natizap está bloqueado"),
+    ("YAYAChats is locked", "O YAYAChats está bloqueado"),
     (
         "Type your password to open your chats.",
         "Digite sua senha para abrir suas conversas.",
@@ -31,24 +31,41 @@ pub const PT_BR: Catalog = &[
     ("Turn off", "Desativar"),
     ("Save", "Salvar"),
     (
-        "Lock when natizap is in the background",
-        "Bloquear quando o natizap estiver em segundo plano",
+        "Lock when YAYAChats is in the background",
+        "Bloquear quando o YAYAChats estiver em segundo plano",
     ),
     (
-        "Asked when natizap opens, and to see locked chats.",
-        "Pedida quando o natizap abre e para ver as conversas trancadas.",
+        "Asked when YAYAChats opens, and to see locked chats.",
+        "Pedida quando o YAYAChats abre e para ver as conversas trancadas.",
     ),
     ("Change password", "Mudar senha"),
     ("App lock", "Bloqueio do app"),
     (
-        "Lock natizap with a password",
-        "Bloquear o natizap com uma senha",
+        "Lock YAYAChats with a password",
+        "Bloquear o YAYAChats com uma senha",
     ),
     (
         "Keeps others using this computer out of your chats. It does not encrypt them.",
         "Impede que outras pessoas neste computador vejam suas conversas. Não as criptografa.",
     ),
-    ("Lock natizap", "Bloquear o natizap"),
+    ("Lock YAYAChats", "Bloquear o YAYAChats"),
+    ("Privacy blur", "Desfoque de privacidade"),
+    (
+        "Blur chats until you hover them",
+        "Desfocar conversas até passar o mouse",
+    ),
+    (
+        "Names, previews and messages hide behind soft bars and return while the pointer rests on them. Ctrl+Shift+H blurs everything at once, and again to show it.",
+        "Nomes, prévias e mensagens se escondem atrás de barras suaves e voltam enquanto o ponteiro está sobre elas. Ctrl+Shift+H desfoca tudo de uma vez, e de novo para mostrar.",
+    ),
+    ("No blur", "Sem desfoque"),
+    ("Names only", "Só nomes"),
+    ("Names and previews", "Nomes e prévias"),
+    ("Names, previews and messages", "Nomes, prévias e mensagens"),
+    (
+        "Blur chats; hang up in a call",
+        "Desfocar conversas; desligar em chamada",
+    ),
 ];
 
 #[cfg(test)]

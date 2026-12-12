@@ -57,6 +57,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE chats ADD COLUMN auto_download INTEGER;",
     // Snoozed on this computer until this Unix time. Local only.
     "ALTER TABLE chats ADD COLUMN snoozed_until INTEGER;",
+    // Blurred on this computer until hovered. Local only.
+    "ALTER TABLE chats ADD COLUMN blurred INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// `muted_until` value for [`Mute::Forever`].
@@ -136,8 +138,8 @@ impl ChatStore {
             let mut upsert = tx.prepare_cached(
                 "INSERT OR REPLACE INTO chats (id, subject, preview_text, preview_sent_at,
                  preview_from_me, preview_author, active_at, unread, marked_unread, pinned_at,
-                 muted_until, archived, disappearing, preview_kind, favorite, locked, auto_download, snoozed_until)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                 muted_until, archived, disappearing, preview_kind, favorite, locked, auto_download, snoozed_until, blurred)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             )?;
             let mut delete = tx.prepare_cached("DELETE FROM chats WHERE id = ?1")?;
             for id in &dirty.chats {
@@ -166,6 +168,7 @@ impl ChatStore {
                             chat.locked,
                             chat.auto_download,
                             chat.snoozed_until,
+                            chat.blurred,
                         ])?;
                     }
                     None => {
@@ -277,6 +280,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
         locked: row.get("locked")?,
         auto_download: row.get("auto_download")?,
         snoozed_until: row.get("snoozed_until")?,
+        blurred: row.get("blurred")?,
     })
 }
 

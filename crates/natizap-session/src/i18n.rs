@@ -15,8 +15,8 @@ pub const PT_BR: Catalog = &[
     ("Opening your chats…", "Abrindo suas conversas…"),
     ("Reconnecting…", "Reconectando…"),
     (
-        "The connection dropped. natizap keeps trying.",
-        "A conexão caiu. O natizap continua tentando.",
+        "The connection dropped. YAYAChats keeps trying.",
+        "A conexão caiu. O YAYAChats continua tentando.",
     ),
     ("The code expired", "O código expirou"),
     (
@@ -29,13 +29,13 @@ pub const PT_BR: Catalog = &[
         "Este computador foi desconectado",
     ),
     (
-        "It was removed from Linked devices on your phone. Link it again to keep using natizap.",
-        "Ele foi removido dos Aparelhos conectados no seu celular. Conecte de novo para continuar usando o natizap.",
+        "It was removed from Linked devices on your phone. Link it again to keep using YAYAChats.",
+        "Ele foi removido dos Aparelhos conectados no seu celular. Conecte de novo para continuar usando o YAYAChats.",
     ),
     ("Link again", "Conectar de novo"),
     (
-        "natizap could not connect",
-        "O natizap não conseguiu se conectar",
+        "YAYAChats could not connect",
+        "O YAYAChats não conseguiu se conectar",
     ),
     ("Try again", "Tentar de novo"),
     (
@@ -48,12 +48,12 @@ pub const PT_BR: Catalog = &[
         "O WhatsApp do celular não aceita aparelhos conectados. Atualize-o e tente de novo.",
     ),
     (
-        "This account was opened in another natizap instance.",
-        "Esta conta foi aberta em outro natizap.",
+        "This account was opened in another YAYAChats instance.",
+        "Esta conta foi aberta em outro YAYAChats.",
     ),
     (
-        "WhatsApp rejected this client version. natizap needs an update.",
-        "O WhatsApp recusou esta versão. O natizap precisa ser atualizado.",
+        "WhatsApp rejected this client version. YAYAChats needs an update.",
+        "O WhatsApp recusou esta versão. O YAYAChats precisa ser atualizado.",
     ),
     (
         "WhatsApp refused the connection: {reason}",
@@ -76,8 +76,8 @@ pub const PT_BR: Catalog = &[
         "Toque em Conectar um aparelho e aponte a câmera para cá",
     ),
     (
-        "Link natizap to your phone",
-        "Conecte o natizap ao seu celular",
+        "Link YAYAChats to your phone",
+        "Conecte o YAYAChats ao seu celular",
     ),
     (
         "Messages stay end-to-end encrypted and are kept on this computer.",

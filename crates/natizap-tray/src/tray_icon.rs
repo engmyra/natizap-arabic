@@ -72,7 +72,7 @@ fn build(
         // user's pinning starts over.
         .with_guid(0x6e61_7469_7a61_7000_0000_0000_0000_0001)
         .with_icon(icon)
-        .with_tooltip("natizap")
+        .with_tooltip("YAYAChats")
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()

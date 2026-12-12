@@ -14,12 +14,9 @@ impl ChatListView {
     /// time picked on the calendar, or now once it is snoozed.
     pub(super) fn snooze_menu(&self, row: &ChatRow, cx: &mut Context<Self>) -> Menu {
         let view = cx.weak_entity();
-        let mut menu = Menu::new().on_dismiss({
-            let view = view.clone();
-            move |_, cx| {
-                let _ = view.update(cx, ChatListView::close_popup);
-            }
-        });
+        // No dismiss of its own: it flies out beside the chat's menu,
+        // and pressing outside the pair closes both.
+        let mut menu = Menu::new();
         if row.snoozed_until.is_some() {
             let (view, row) = (view.clone(), row.clone());
             menu = menu.action(Icon::Clock, cx.tr("Unsnooze"), move |_, cx| {

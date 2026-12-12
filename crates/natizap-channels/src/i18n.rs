@@ -30,6 +30,37 @@ pub const PT_BR: Catalog = &[
     ("Unmute updates", "Ativar atualizações"),
     ("Unfollow", "Deixar de seguir"),
     ("Loading…", "Carregando…"),
+    ("Download", "Baixar"),
+    (
+        "Download failed — tap to retry",
+        "Falha ao baixar — toque para tentar de novo",
+    ),
+    ("pages", "páginas"),
+    ("Save as…", "Salvar como…"),
+    ("Open file", "Abrir arquivo"),
+    ("Show in folder", "Mostrar na pasta"),
+    (
+        "Download files automatically: Default",
+        "Baixar arquivos automaticamente: Padrão",
+    ),
+    (
+        "Download files automatically: Always",
+        "Baixar arquivos automaticamente: Sempre",
+    ),
+    (
+        "Download files automatically: Never",
+        "Baixar arquivos automaticamente: Nunca",
+    ),
+    (
+        "Download channel media automatically",
+        "Baixar mídia dos canais automaticamente",
+    ),
+    (
+        "Off, channel photos, videos and documents download only when you press Download. A channel can be set to Always or Never from its media's right-click menu.",
+        "Desligado, fotos, vídeos e documentos dos canais só baixam quando você toca em Baixar. Um canal pode ser definido como Sempre ou Nunca no menu de botão direito da mídia dele.",
+    ),
+    ("On", "Ligado"),
+    ("Off", "Desligado"),
     ("Earlier posts", "Publicações anteriores"),
     (
         "Pick a channel to read it here",

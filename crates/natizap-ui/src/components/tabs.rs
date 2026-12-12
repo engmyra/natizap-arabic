@@ -1,10 +1,12 @@
 //! Tabs: a row of pills naming what a place holds, one of them shown,
-//! each closing from its own button. A passing tab, one the next thing
-//! looked at takes over, reads quieter than a kept one.
+//! each closing from its own button. The shown tab is framed in the
+//! theme's accent; a passing tab, one the next thing looked at takes
+//! over, reads quieter than a kept one, its frame fainter.
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb, svg,
+    AnyElement, App, ClickEvent, Div, FontWeight, Hsla, SharedString, Stateful, Window, div, px,
+    rgb, svg,
 };
 
 use crate::Icon;
@@ -97,6 +99,11 @@ pub fn tab(
         .rounded_full()
         .cursor_pointer()
         .text_sm()
+        // Every tab carries the frame's width, so the shown one gaining
+        // its accent frame does not shift the row; the rest wear it
+        // clear.
+        .border_2()
+        .border_color(Hsla::from(rgb(theme.accent)).opacity(0.0))
         .map(|tab| {
             // Passing reads quieter: the font has no italic to say so.
             if !face.active {
@@ -105,11 +112,15 @@ pub fn tab(
             } else if face.passing {
                 theme
                     .glass_low(tab.bg(rgb(theme.raised)))
+                    .border_2()
+                    .border_color(Hsla::from(rgb(theme.accent)).opacity(0.55))
                     .text_color(rgb(theme.text))
                     .opacity(0.75)
             } else {
                 theme
                     .glass_low(tab.bg(rgb(theme.raised)))
+                    .border_2()
+                    .border_color(rgb(theme.accent))
                     .text_color(rgb(theme.text))
                     .font_weight(FontWeight::MEDIUM)
             }

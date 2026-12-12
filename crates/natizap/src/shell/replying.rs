@@ -29,7 +29,7 @@ impl Shell {
         self.close_reply(cx);
         let open = size(px(380.0), px(300.0));
         let mut options =
-            crate::window_options("natizap reply", open, size(px(300.0), px(200.0)), cx);
+            crate::window_options("YAYAChats reply", open, size(px(300.0), px(200.0)), cx);
         // Near the notifications, where the desktop lets a window choose.
         if let Some(display) = cx.primary_display() {
             let area = display.bounds();

@@ -4,12 +4,13 @@
 
 use std::path::Path;
 
-use natizap_protocol::{Channel, ChannelPost, ChatId, ContentKind};
+use natizap_protocol::{Channel, ChannelPost, ChatId, ContentKind, Media};
 use rusqlite::{Connection, params};
 
 /// Schema history: `MIGRATIONS[n]` upgrades a store from version `n` to
 /// `n + 1`. Stores are migrated, never rebuilt.
-const MIGRATIONS: &[&str] = &["CREATE TABLE channels (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE channels (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         description TEXT,
@@ -28,7 +29,17 @@ const MIGRATIONS: &[&str] = &["CREATE TABLE channels (
         reactions TEXT NOT NULL,
         edited INTEGER NOT NULL,
         PRIMARY KEY (channel, server_id)
-    );"];
+    );",
+    // The whole attachment, not just its thumbnail, so a post kept
+    // offline can still be downloaded when it is opened again.
+    "ALTER TABLE posts ADD COLUMN media BLOB;",
+    // The account's own reaction: WhatsApp sends only the totals, so
+    // which one is ours is remembered here.
+    "ALTER TABLE posts ADD COLUMN own_reaction TEXT;",
+    // This channel's automatic-download rule: always, never, or NULL
+    // to follow the account setting (off unless turned on).
+    "ALTER TABLE channels ADD COLUMN auto_download TEXT;",
+];
 
 /// How many posts of each channel are kept.
 const KEPT_POSTS: i64 = 200;
@@ -41,20 +52,18 @@ pub(crate) struct Post {
     /// What it carries besides text; `None` when taken back.
     pub(crate) kind: Option<ContentKind>,
     pub(crate) text: Option<String>,
-    /// A tiny JPEG preview of its photo or video.
-    pub(crate) thumbnail: Option<Vec<u8>>,
+    /// Its attachment, with the tiny preview inside it.
+    pub(crate) media: Option<Media>,
     pub(crate) reactions: Vec<(String, u64)>,
+    /// The reaction this account chose, remembered locally.
+    pub(crate) own_reaction: Option<String>,
     pub(crate) edited: bool,
 }
 
 impl Post {
     pub(crate) fn of(post: ChannelPost) -> Self {
-        let (kind, text, thumbnail) = match post.content {
-            Some(content) => (
-                Some(content.kind),
-                content.text,
-                content.media.and_then(|media| media.thumbnail),
-            ),
+        let (kind, text, media) = match post.content {
+            Some(content) => (Some(content.kind), content.text, content.media),
             None => (None, None, None),
         };
         Self {
@@ -62,8 +71,9 @@ impl Post {
             sent_at: post.sent_at,
             kind,
             text,
-            thumbnail,
+            media,
             reactions: post.reactions,
+            own_reaction: None,
             edited: post.edited,
         }
     }
@@ -95,14 +105,21 @@ impl Store {
         Ok(Self { connection })
     }
 
-    /// Makes `channels` the ones followed, forgetting the posts of those
-    /// no longer among them.
+    /// Makes `channels` the ones followed, forgetting the posts of
+    /// those no longer among them. A channel kept keeps its local
+    /// automatic-download rule.
     pub(crate) fn follow(&mut self, channels: &[Channel]) -> rusqlite::Result<()> {
         let tx = self.connection.transaction()?;
-        tx.execute("DELETE FROM channels", [])?;
         {
-            let mut insert =
-                tx.prepare_cached("INSERT INTO channels VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO channels
+                    (id, name, description, followers, verified, invite, muted)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name, description = excluded.description,
+                    followers = excluded.followers, verified = excluded.verified,
+                    invite = excluded.invite, muted = excluded.muted",
+            )?;
             for channel in channels {
                 insert.execute(params![
                     channel.id.as_str(),
@@ -115,11 +132,51 @@ impl Store {
                 ])?;
             }
         }
+        let ids: Vec<&str> = channels.iter().map(|channel| channel.id.as_str()).collect();
+        if ids.is_empty() {
+            tx.execute("DELETE FROM channels", [])?;
+        } else {
+            let marks = vec!["?"; ids.len()].join(",");
+            tx.execute(
+                &format!("DELETE FROM channels WHERE id NOT IN ({marks})"),
+                rusqlite::params_from_iter(&ids),
+            )?;
+        }
         tx.execute(
             "DELETE FROM posts WHERE channel NOT IN (SELECT id FROM channels)",
             [],
         )?;
         tx.commit()
+    }
+
+    /// Each channel's automatic-download rule, where one was set.
+    pub(crate) fn auto_rules(&self) -> rusqlite::Result<Vec<(ChatId, String)>> {
+        self.connection
+            .prepare(
+                "SELECT id, auto_download FROM channels
+                 WHERE auto_download IS NOT NULL",
+            )?
+            .query_map([], |row| {
+                Ok((
+                    ChatId::new(&row.get::<_, String>("id")?),
+                    row.get::<_, String>("auto_download")?,
+                ))
+            })?
+            .collect()
+    }
+
+    /// Sets `channel`'s automatic-download rule, or clears it to
+    /// follow the account setting.
+    pub(crate) fn set_auto_rule(
+        &mut self,
+        channel: &ChatId,
+        rule: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "UPDATE channels SET auto_download = ?2 WHERE id = ?1",
+            params![channel.as_str(), rule],
+        )?;
+        Ok(())
     }
 
     /// The channels followed, by name.
@@ -146,7 +203,15 @@ impl Store {
         let tx = self.connection.transaction()?;
         {
             let mut insert = tx.prepare_cached(
-                "INSERT OR REPLACE INTO posts VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO posts
+                    (channel, server_id, sent_at, kind, text, thumbnail,
+                     reactions, edited, media)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(channel, server_id) DO UPDATE SET
+                    sent_at = excluded.sent_at, kind = excluded.kind,
+                    text = excluded.text, thumbnail = excluded.thumbnail,
+                    reactions = excluded.reactions, edited = excluded.edited,
+                    media = excluded.media",
             )?;
             for post in posts {
                 insert.execute(params![
@@ -155,9 +220,12 @@ impl Store {
                     post.sent_at,
                     post.kind.map(ContentKind::label),
                     post.text,
-                    post.thumbnail,
+                    post.media
+                        .as_ref()
+                        .and_then(|media| media.thumbnail.clone()),
                     reactions(&post.reactions),
                     post.edited,
+                    post.media.as_ref().map(encode_media),
                 ])?;
             }
         }
@@ -168,6 +236,26 @@ impl Store {
             params![channel.as_str(), KEPT_POSTS],
         )?;
         tx.commit()
+    }
+
+    /// Remembers the account's reaction to a post, or that it took
+    /// it back.
+    pub(crate) fn set_own_reaction(
+        &mut self,
+        channel: &ChatId,
+        server_id: u64,
+        emoji: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "UPDATE posts SET own_reaction = ?3
+             WHERE channel = ?1 AND server_id = ?2",
+            params![
+                channel.as_str(),
+                i64::try_from(server_id).unwrap_or(i64::MAX),
+                emoji,
+            ],
+        )?;
+        Ok(())
     }
 
     /// `channel`'s posts kept, newest first.
@@ -182,13 +270,109 @@ impl Store {
                         .get::<_, Option<String>>("kind")?
                         .and_then(|label| ContentKind::from_label(&label)),
                     text: row.get("text")?,
-                    thumbnail: row.get("thumbnail")?,
+                    media: row
+                        .get::<_, Option<Vec<u8>>>("media")?
+                        .and_then(|bytes| decode_media(&bytes))
+                        .or_else(|| {
+                            // Kept before the attachment itself was: the
+                            // preview alone still shows.
+                            row.get::<_, Option<Vec<u8>>>("thumbnail")
+                                .ok()
+                                .flatten()
+                                .map(|thumbnail| Media {
+                                    thumbnail: Some(thumbnail),
+                                    ..Media::default()
+                                })
+                        }),
                     reactions: parse_reactions(&row.get::<_, String>("reactions")?),
+                    own_reaction: row.get("own_reaction")?,
                     edited: row.get("edited")?,
                 })
             })?
             .collect()
     }
+}
+
+/// An attachment as kept: length-prefixed fields, in a fixed order.
+/// Only this crate reads it back, so the shape can stay this plain;
+/// a field added later goes at the end and old rows read it as absent.
+fn encode_media(media: &Media) -> Vec<u8> {
+    fn put(bytes: &mut Vec<u8>, field: &[u8]) {
+        bytes.extend_from_slice(&u32::try_from(field.len()).unwrap_or(u32::MAX).to_le_bytes());
+        bytes.extend_from_slice(field);
+    }
+    fn text(bytes: &mut Vec<u8>, field: Option<&str>) {
+        put(bytes, field.unwrap_or_default().as_bytes());
+    }
+    fn number(bytes: &mut Vec<u8>, field: Option<u64>) {
+        put(
+            bytes,
+            &field.map_or_else(Vec::new, |n| n.to_le_bytes().to_vec()),
+        );
+    }
+    let mut bytes = Vec::new();
+    text(&mut bytes, media.mime.as_deref());
+    text(&mut bytes, media.file_name.as_deref());
+    number(&mut bytes, media.size);
+    number(&mut bytes, media.width.map(u64::from));
+    number(&mut bytes, media.height.map(u64::from));
+    number(&mut bytes, media.seconds.map(u64::from));
+    put(&mut bytes, media.thumbnail.as_deref().unwrap_or_default());
+    number(&mut bytes, media.pages.map(u64::from));
+    put(&mut bytes, &[u8::from(media.gif), u8::from(media.round)]);
+    text(&mut bytes, Some(&media.direct_path));
+    put(&mut bytes, &media.media_key);
+    put(&mut bytes, &media.file_sha256);
+    put(&mut bytes, &media.file_enc_sha256);
+    bytes
+}
+
+fn decode_media(bytes: &[u8]) -> Option<Media> {
+    fn take<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let (len, rest) = bytes.split_at_checked(4)?;
+        let len = usize::try_from(u32::from_le_bytes(len.try_into().ok()?)).ok()?;
+        let (field, rest) = rest.split_at_checked(len)?;
+        *bytes = rest;
+        Some(field)
+    }
+    fn text(bytes: &mut &[u8]) -> Option<Option<String>> {
+        let field = take(bytes)?;
+        Some((!field.is_empty()).then(|| String::from_utf8_lossy(field).into_owned()))
+    }
+    fn number(bytes: &mut &[u8]) -> Option<Option<u64>> {
+        let field = take(bytes)?;
+        Some(field.try_into().ok().map(u64::from_le_bytes))
+    }
+    fn small(bytes: &mut &[u8]) -> Option<Option<u32>> {
+        Some(number(bytes)?.and_then(|n| u32::try_from(n).ok()))
+    }
+    let bytes = &mut &bytes[..];
+    let mime = text(bytes)?;
+    let file_name = text(bytes)?;
+    let size = number(bytes)?;
+    let width = small(bytes)?;
+    let height = small(bytes)?;
+    let seconds = small(bytes)?;
+    let thumbnail = take(bytes)?.to_vec();
+    let pages = small(bytes)?;
+    let flags = take(bytes)?;
+    Some(Media {
+        mime,
+        file_name,
+        size,
+        width,
+        height,
+        seconds,
+        thumbnail: (!thumbnail.is_empty()).then_some(thumbnail),
+        pages,
+        gif: flags.first().is_some_and(|flag| *flag != 0),
+        round: flags.get(1).is_some_and(|flag| *flag != 0),
+        direct_path: text(bytes)?.unwrap_or_default(),
+        media_key: take(bytes)?.to_vec(),
+        file_sha256: take(bytes)?.to_vec(),
+        file_enc_sha256: take(bytes)?.to_vec(),
+        ..Media::default()
+    })
 }
 
 /// Reactions as kept: one `emoji<TAB>count` line each.
@@ -231,8 +415,18 @@ mod tests {
             sent_at: 1_700_000_000 + i64::try_from(server_id).unwrap_or(0),
             kind: Some(ContentKind::Photo),
             text: Some(format!("post {server_id}")),
-            thumbnail: Some(vec![1, 2, 3]),
+            media: Some(Media {
+                mime: Some("image/jpeg".into()),
+                size: Some(1234),
+                width: Some(800),
+                height: Some(600),
+                thumbnail: Some(vec![1, 2, 3]),
+                direct_path: "/v/channel.jpg".into(),
+                file_sha256: vec![7; 32],
+                ..Media::default()
+            }),
             reactions: vec![("❤️".into(), 40), ("👍".into(), 7)],
+            own_reaction: None,
             edited: server_id == 2,
         }
     }

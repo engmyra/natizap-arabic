@@ -110,7 +110,7 @@ fn main() -> anyhow::Result<()> {
     app.run(move |cx: &mut App| {
         gpui_tokio::init(cx);
         // Names natizap in the system's notifications.
-        cx.set_app_identity("natizap", "natizap");
+        cx.set_app_identity("YAYAChats", "natizap");
         bind_text_input_keys(cx);
         cx.set_restart_path(executable.clone());
         cx.on_action(|_: &Restart, cx| cx.restart());
@@ -187,7 +187,7 @@ fn window_options(title: &str, open: Size<Pixels>, min: Size<Pixels>, cx: &App) 
 
 fn open_components_window(cx: &mut App) -> anyhow::Result<()> {
     let options = window_options(
-        "natizap components",
+        "YAYAChats components",
         size(px(760.0), px(820.0)),
         size(px(480.0), px(360.0)),
         cx,
@@ -199,7 +199,7 @@ fn open_components_window(cx: &mut App) -> anyhow::Result<()> {
 /// The main window: it comes and goes, the features stay.
 fn main_window_options(cx: &App) -> WindowOptions {
     window_options(
-        "natizap",
+        "YAYAChats",
         size(px(1280.0), px(800.0)),
         size(px(720.0), px(480.0)),
         cx,

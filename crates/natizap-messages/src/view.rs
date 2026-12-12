@@ -34,6 +34,7 @@ use crate::voice::Voices;
 mod arrivals;
 mod attach;
 mod backdrop;
+mod blur;
 mod carousel;
 mod composer;
 mod dictating;
@@ -233,6 +234,8 @@ pub struct ConversationView {
     noting: note_recorder::Noting,
     /// What the user missed, summed up over the messages, while asked for.
     summing: Option<summing::Summing>,
+    /// What of this conversation the privacy blur hides.
+    blur: blur::BlurState,
 }
 
 /// The user clicked the conversation's header to see the chat's profile.
@@ -422,6 +425,7 @@ impl ConversationView {
             noting: note_recorder::Noting::default(),
             summing: None,
             reaction_emojis,
+            blur: blur::BlurState::default(),
         }
     }
 
@@ -617,8 +621,34 @@ impl Render for ConversationView {
             .find_map(|address| self.agents.get(address).cloned());
         let inset = top_inset(self.find.is_some(), pinned.is_some());
         let messages = self.message_list(&chat.id, inset, window, cx);
+        // The privacy blur's area: hovering it reveals what it hides,
+        // and its cover sits over the messages while they are blurred.
+        let messages = div()
+            .id(SharedString::from(format!(
+                "blur-area-{}",
+                self.pane.number()
+            )))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.blur_hovered(*hovered, cx);
+            }))
+            .child(messages)
+            .children(self.blur_cover(cx));
         let buttons = self.pane_buttons(cx);
-        let header = header(&chat, picture, members, presence, agent, buttons, cx);
+        let header = header(
+            &chat,
+            picture,
+            members,
+            presence,
+            agent,
+            buttons,
+            self.blur.name_hidden(),
+            cx,
+        );
         let header = self.dragging_pane(header, chat.title.clone());
 
         div()

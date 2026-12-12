@@ -8,10 +8,15 @@
 mod book;
 mod feed;
 mod i18n;
+mod media;
+mod menu;
 mod pane;
+mod post_media;
+mod settings;
 mod store;
 
 pub use book::ChannelBook;
 pub use feed::ChannelFeed;
 pub use i18n::PT_BR;
 pub use pane::ChannelsPane;
+pub use settings::ChannelSettings;

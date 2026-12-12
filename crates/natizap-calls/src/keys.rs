@@ -24,6 +24,10 @@ actions!(
 
 pub(crate) const MUTE: Shortcut = Shortcut::new("secondary-shift-m");
 pub(crate) const CAMERA: Shortcut = Shortcut::new("secondary-shift-o");
+/// Ctrl+Shift+H hangs up in a call and blurs the chats otherwise: one
+/// chord, bound once as the lock's `ToggleBlur`, which the binary
+/// answers with whichever the moment calls for, so it is not bound
+/// again here. This names the chord for the call buttons' tooltips.
 pub(crate) const HANG_UP: Shortcut = Shortcut::new("secondary-shift-h");
 pub(crate) const CAPTIONS: Shortcut = Shortcut::new("secondary-shift-l");
 
@@ -33,7 +37,6 @@ pub fn hotkeys() -> Vec<Hotkey> {
     vec![
         Hotkey::new(MUTE, "Mute or unmute", ToggleMute),
         Hotkey::new(CAMERA, "Turn the camera on or off", ToggleCamera),
-        Hotkey::new(HANG_UP, "Hang up", HangUp),
         Hotkey::new(CAPTIONS, "Turn captions on or off", ToggleCaptions),
     ]
 }

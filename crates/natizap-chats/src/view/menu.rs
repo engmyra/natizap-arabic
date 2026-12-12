@@ -5,34 +5,43 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Pixels, Point, SharedString, WeakEntity, Window};
+use gpui::{AnyElement, App, Context, Pixels, Point, SharedString, WeakEntity, Window, point, px};
 use natizap_protocol::{ChatAction, ChatId};
-use natizap_ui::{AlertDialog, ButtonVariant, Icon, Menu, Tr as _, fill};
+use natizap_ui::{Icon, Menu, Tr as _};
 
 use super::{ChatListView, ChatOpenedBeside, ChatOpenedInTab, Folder};
-use crate::actions::MAX_PINNED;
 use crate::list::ChatRow;
+use questions::{ask, lock_password, pin_limit};
+
+mod questions;
+
+/// A submenu of a chat's menu, showing as a flyout beside it while the
+/// menu itself stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Submenu {
+    /// "Download files automatically": default, always or never.
+    Download,
+    /// The chat's labels, ticked while it carries them.
+    Labels,
+    /// The labels to pick one to edit, in the Labels flyout's place.
+    EditLabels,
+    /// When a snoozed chat wakes.
+    Snooze,
+}
 
 /// The chat a menu or question is about, by id, so it shows the chat as it
 /// is now.
 #[derive(Debug, Clone)]
 pub(super) enum ChatPopup {
-    /// The right-click menu, where the click happened.
-    Menu(ChatId, Point<Pixels>),
+    /// The right-click menu, where the click happened, with the submenu
+    /// flying out beside it, when one is open.
+    Menu(ChatId, Point<Pixels>, Option<Submenu>),
     /// Asking before something that cannot be taken back.
     Asking(ChatId, Question),
-    /// The "Download files automatically" submenu, where the menu was.
-    Download(ChatId, Point<Pixels>),
-    /// The Labels submenu, where the menu was.
-    Labels(ChatId, Point<Pixels>),
-    /// The labels to pick one to edit, where the Labels submenu was.
-    EditLabels(Point<Pixels>),
     /// What a right click on a label's pill offers, where it happened.
     LabelMenu(String, Point<Pixels>),
     /// Asking before the label called this is deleted.
     DeleteLabel(String),
-    /// The Snooze submenu, where the menu was.
-    Snooze(ChatId, Point<Pixels>),
     /// Saying why one more chat cannot be pinned.
     PinLimit,
     /// Saying a password must be set before a chat can be locked.
@@ -90,8 +99,34 @@ impl ChatListView {
     }
 
     pub(super) fn open_menu(&mut self, chat: ChatId, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.popup = Some(ChatPopup::Menu(chat, at));
+        self.popup = Some(ChatPopup::Menu(chat, at, None));
         cx.notify();
+    }
+
+    /// Closes the open menu, flyout and all, saying whether one was open:
+    /// Escape, which the window answers wherever the keyboard is.
+    pub fn close_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if matches!(
+            self.popup,
+            Some(ChatPopup::Menu(..) | ChatPopup::LabelMenu(..))
+        ) {
+            self.popup = None;
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Opens `submenu` beside the menu, or swaps the flyout to it while
+    /// another shows; the menu itself stays where it was clicked.
+    pub(super) fn open_submenu(&mut self, submenu: Submenu, cx: &mut Context<Self>) {
+        if let Some(ChatPopup::Menu(_, _, open)) = &mut self.popup
+            && *open != Some(submenu)
+        {
+            *open = Some(submenu);
+            cx.notify();
+        }
     }
 
     pub(super) fn close_popup(&mut self, cx: &mut Context<Self>) {
@@ -100,8 +135,11 @@ impl ChatListView {
         }
     }
 
-    /// The open menu or question, if any.
-    pub(super) fn popup(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The open menu or question, if any. A submenu flies out to the
+    /// menu's right, flipping to its left when the window has no room
+    /// there; the pair is kept inside the window, so a flyout running
+    /// off the bottom is clamped up with the menu.
+    pub(super) fn popup(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = |chat: &ChatId, cx: &App| {
             let list = self.list.read(cx);
             list.rows()
@@ -113,29 +151,43 @@ impl ChatListView {
                 .cloned()
         };
         Some(match self.popup.as_ref()? {
-            ChatPopup::Menu(chat, at) => self.menu(&row(chat, cx)?, cx).at(*at).into_any_element(),
+            ChatPopup::Menu(chat, at, submenu) => {
+                let row = row(chat, cx)?;
+                let menu = self.menu(&row, *submenu, cx);
+                match submenu {
+                    None => menu.at(*at).into_any_element(),
+                    Some(submenu) => {
+                        let flyout = match submenu {
+                            Submenu::Download => self.download_menu(&row, cx),
+                            Submenu::Labels => self.labels_menu(&row, cx),
+                            Submenu::EditLabels => self.labels_edit_menu(cx),
+                            Submenu::Snooze => self.snooze_menu(&row, cx),
+                        };
+                        // Flip left when menu and flyout together would
+                        // run off the window's right edge, anchoring the
+                        // pair so the menu stays where it was clicked.
+                        let room = window.viewport_size().width - px(8.0);
+                        let flipped =
+                            at.x + menu.estimated_width() + px(4.0) + flyout.estimated_width()
+                                > room;
+                        let anchor = if flipped {
+                            point(at.x - flyout.estimated_width() - px(4.0), at.y)
+                        } else {
+                            *at
+                        };
+                        menu.flyout(flyout, flipped).at(anchor).into_any_element()
+                    }
+                }
+            }
             ChatPopup::Asking(chat, question) => {
                 ask(*question, row(chat, cx)?, cx).into_any_element()
             }
-            ChatPopup::Download(chat, at) => self
-                .download_menu(&row(chat, cx)?, cx)
-                .at(*at)
-                .into_any_element(),
-            ChatPopup::Labels(chat, at) => self
-                .labels_menu(&row(chat, cx)?, cx)
-                .at(*at)
-                .into_any_element(),
-            ChatPopup::EditLabels(at) => self.labels_edit_menu(cx).at(*at).into_any_element(),
             ChatPopup::LabelMenu(name, at) => self
                 .label_pill_menu(name.clone(), cx)
                 .at(*at)
                 .into_any_element(),
             ChatPopup::DeleteLabel(name) => self
                 .delete_label_dialog(name.clone(), cx)
-                .into_any_element(),
-            ChatPopup::Snooze(chat, at) => self
-                .snooze_menu(&row(chat, cx)?, cx)
-                .at(*at)
                 .into_any_element(),
             ChatPopup::PinLimit => pin_limit(cx).into_any_element(),
             ChatPopup::LockPassword => lock_password(cx).into_any_element(),
@@ -144,7 +196,7 @@ impl ChatListView {
 
     /// Archive, mute, pin and mark read as on the phone, then blocking,
     /// clearing and deleting, which ask first.
-    fn menu(&self, row: &ChatRow, cx: &mut Context<Self>) -> Menu {
+    fn menu(&self, row: &ChatRow, submenu: Option<Submenu>, cx: &mut Context<Self>) -> Menu {
         let can_pin = self.list.read(cx).can_pin();
         let unread = row.unread > 0 || row.marked_unread;
         let (archived, locked) = (
@@ -232,7 +284,7 @@ impl ChatListView {
                 )
             };
         }
-        menu = self.quiet_items(menu, row, cx);
+        menu = self.quiet_items(menu, row, submenu, cx);
         // Archived chats cannot be pinned, as on the phone; locked ones
         // are not in the list to be pinned in.
         if !archived && !locked {
@@ -261,30 +313,38 @@ impl ChatListView {
                 act(ChatAction::MarkRead(false)),
             )
         };
-        // Submenus swap the menu for themselves, where it was.
-        let swap = |make: fn(ChatId, Point<Pixels>) -> ChatPopup| {
-            let (view, row) = (view.clone(), row.clone());
-            move |_: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |this, cx| {
-                    let at = match this.popup {
-                        Some(ChatPopup::Menu(_, at)) => at,
-                        _ => Point::default(),
-                    };
-                    this.popup = Some(make(row.id.clone(), at));
-                    cx.notify();
-                });
-            }
-        };
-        // The arrow says a submenu opens, as on the phone.
+        // Blurring this chat alone, whatever the privacy setting says.
         menu = menu.action(
-            Icon::Download,
-            format!("{} ›", cx.tr("Download files automatically")),
-            swap(ChatPopup::Download),
+            Icon::Blur,
+            cx.tr(if row.blurred {
+                "Unblur this chat"
+            } else {
+                "Blur this chat"
+            }),
+            {
+                let (view, row) = (view.clone(), row.clone());
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.close_popup(cx);
+                        this.list.read(cx).set_blurred(&row, !row.blurred);
+                    });
+                }
+            },
         );
-        menu = menu.action(
+        // Submenus fly out beside the menu, which stays showing;
+        // hovering or pressing a parent opens its flyout, and hovering
+        // another parent swaps the flyout to that one.
+        menu = menu.submenu(
+            Icon::Download,
+            cx.tr("Download files automatically"),
+            submenu == Some(Submenu::Download),
+            open_submenu(&view, Submenu::Download),
+        );
+        menu = menu.submenu(
             Icon::Star,
-            format!("{} ›", cx.tr("Labels")),
-            swap(ChatPopup::Labels),
+            cx.tr("Labels"),
+            matches!(submenu, Some(Submenu::Labels | Submenu::EditLabels)),
+            open_submenu(&view, Submenu::Labels),
         );
         self.lasting(menu.separator(), row, cx)
     }
@@ -293,12 +353,10 @@ impl ChatListView {
     /// setting's way, always, or never; a tick on the one in force.
     fn download_menu(&self, row: &ChatRow, cx: &mut Context<Self>) -> Menu {
         let view = cx.weak_entity();
-        let mut menu = Menu::new().on_dismiss({
-            let view = view.clone();
-            move |_, cx| {
-                let _ = view.update(cx, ChatListView::close_popup);
-            }
-        });
+        // No dismiss of its own: pressing outside the menu and its
+        // flyout together closes both, and a press on the menu is not
+        // outside the pair.
+        let mut menu = Menu::new();
         for (label, on) in [
             ("Default", None),
             ("Always", Some(true)),
@@ -322,7 +380,13 @@ impl ChatListView {
 
     /// Muting the chat, and letting it through Do Not Disturb, or no
     /// longer.
-    fn quiet_items(&self, menu: Menu, row: &ChatRow, cx: &mut Context<Self>) -> Menu {
+    fn quiet_items(
+        &self,
+        menu: Menu,
+        row: &ChatRow,
+        submenu: Option<Submenu>,
+        cx: &mut Context<Self>,
+    ) -> Menu {
         let view = cx.weak_entity();
         let (muting, muted, chat) = (view.clone(), row.muted, row.id.clone());
         let menu = menu.action(
@@ -339,29 +403,15 @@ impl ChatListView {
                 });
             },
         );
-        let menu = menu.action(
+        let menu = menu.submenu(
             Icon::Clock,
-            format!(
-                "{} ›",
-                cx.tr(if row.snoozed_until.is_some() {
-                    "Snoozed"
-                } else {
-                    "Snooze chat"
-                })
-            ),
-            {
-                let (view, row) = (view.clone(), row.clone());
-                move |_, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        let at = match this.popup {
-                            Some(ChatPopup::Menu(_, at)) => at,
-                            _ => Point::default(),
-                        };
-                        this.popup = Some(ChatPopup::Snooze(row.id.clone(), at));
-                        cx.notify();
-                    });
-                }
-            },
+            cx.tr(if row.snoozed_until.is_some() {
+                "Snoozed"
+            } else {
+                "Snooze chat"
+            }),
+            submenu == Some(Submenu::Snooze),
+            open_submenu(&view, Submenu::Snooze),
         );
         let through = self.let_through.contains(&row.id);
         let (chat, title) = (row.id.clone(), row.title.clone());
@@ -415,6 +465,17 @@ impl ChatListView {
     }
 }
 
+/// Opens `submenu` beside the menu, on its parent's hover or press.
+fn open_submenu(
+    view: &WeakEntity<ChatListView>,
+    submenu: Submenu,
+) -> impl Fn(&mut Window, &mut App) + use<> {
+    let view = view.clone();
+    move |_, cx| {
+        let _ = view.update(cx, |this, cx| this.open_submenu(submenu, cx));
+    }
+}
+
 /// Opens `popup` in place of the menu.
 fn show(
     view: &WeakEntity<ChatListView>,
@@ -427,47 +488,6 @@ fn show(
             cx.notify();
         });
     }
-}
-
-/// The question `question` asks about `row`, with the answer that goes on.
-fn ask(question: Question, row: ChatRow, cx: &mut Context<ChatListView>) -> AlertDialog {
-    let view = cx.weak_entity();
-    let close = {
-        let view = view.clone();
-        move |_: &mut Window, cx: &mut App| {
-            let _ = view.update(cx, ChatListView::close_popup);
-        }
-    };
-    let (title, description, answer) = match question {
-        Question::Block => (
-            fill(cx.tr("Block {name}?"), &[("name", &row.title)]),
-            "Blocked contacts cannot call you or send you messages. They are not told.",
-            "Block",
-        ),
-        Question::Clear => (
-            cx.tr("Clear this chat?").to_owned(),
-            "Its messages are removed from this computer and your phone. Starred messages \
-             stay.",
-            "Clear chat",
-        ),
-        Question::Delete => (
-            fill(
-                cx.tr("Delete the chat with {name}?"),
-                &[("name", &row.title)],
-            ),
-            "The chat and its messages are removed from this computer and your phone.",
-            "Delete chat",
-        ),
-    };
-    AlertDialog::new(title, close.clone())
-        .description(cx.tr(description))
-        .action(cx.tr("Cancel"), ButtonVariant::Ghost, close)
-        .action(cx.tr(answer), ButtonVariant::Danger, move |_, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.close_popup(cx);
-                this.answer(question, &row, cx);
-            });
-        })
 }
 
 impl ChatListView {
@@ -495,43 +515,4 @@ impl ChatListView {
             }
         }
     }
-}
-
-/// Why one more chat cannot be pinned.
-fn pin_limit(cx: &mut Context<ChatListView>) -> AlertDialog {
-    let view = cx.weak_entity();
-    let close = move |_: &mut Window, cx: &mut App| {
-        let _ = view.update(cx, ChatListView::close_popup);
-    };
-    AlertDialog::new(
-        fill(
-            cx.tr("You can only pin up to {count} chats"),
-            &[("count", &MAX_PINNED.to_string())],
-        ),
-        close.clone(),
-    )
-    .description(cx.tr("Unpin another chat to pin this one."))
-    .action(cx.tr("OK"), ButtonVariant::Primary, close)
-}
-
-/// Why a chat cannot be locked yet, and where the password is set.
-fn lock_password(cx: &mut Context<ChatListView>) -> AlertDialog {
-    let view = cx.weak_entity();
-    let close = {
-        let view = view.clone();
-        move |_: &mut Window, cx: &mut App| {
-            let _ = view.update(cx, ChatListView::close_popup);
-        }
-    };
-    AlertDialog::new(cx.tr("Set a password first"), close.clone())
-        .description(cx.tr(
-            "Locked chats are guarded by natizap's password. Set one in Settings, under              Privacy, then lock this chat.",
-        ))
-        .action(cx.tr("Cancel"), ButtonVariant::Ghost, close)
-        .action(cx.tr("Open Settings"), ButtonVariant::Primary, move |_, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.close_popup(cx);
-                cx.emit(LockPasswordRequested);
-            });
-        })
 }

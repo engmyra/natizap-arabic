@@ -49,7 +49,7 @@ pub fn splash(leaving: bool, theme: Theme) -> impl IntoElement {
                 .font_weight(FontWeight::BOLD)
                 .text_size(px(30.0))
                 .text_color(rgb(theme.text))
-                .child("natizap"),
+                .child("YAYAChats"),
             10.0,
             NAME_AFTER,
         ))

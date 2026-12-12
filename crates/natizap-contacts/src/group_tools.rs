@@ -1,0 +1,344 @@
+//! Group tools in a group's profile, for its admins: exporting the
+//! member list as CSV, seeing who has not written in the history on
+//! this computer, and adding members in bulk from pasted numbers.
+//! Adding goes one by one through the same member change an admin's
+//! Add members uses, so privacy refusals come back per person.
+
+mod view;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use gpui::{AppContext as _, Context, Entity, SharedString};
+use natizap_protocol::{ChatId, MemberChange, Role};
+use natizap_ui::{TextInput, Tr as _, fill};
+
+use crate::members::listed;
+use crate::panel::ProfilePanel;
+
+/// Which inactive members show: none in this many days, or none ever
+/// in the history on this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Inactive {
+    Days(u32),
+    Never,
+}
+
+/// Pasted numbers as read: who to add, what could not be read, and
+/// how many are in the group already.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Parsed {
+    pub(crate) people: Vec<ChatId>,
+    pub(crate) invalid: Vec<String>,
+    pub(crate) already: usize,
+}
+
+/// Adding in bulk: the field, the numbers waiting for confirmation,
+/// and how far the adding has got.
+#[derive(Debug)]
+pub(crate) struct Bulk {
+    pub(crate) input: Entity<TextInput>,
+    pub(crate) confirm: Option<Parsed>,
+    /// Added so far, and how many there are to add.
+    pub(crate) progress: Option<(usize, usize)>,
+    pub(crate) stop: bool,
+}
+
+/// The tools' state in the panel.
+#[derive(Debug, Default)]
+pub(crate) struct ToolsState {
+    /// When each member last wrote in the history on this computer,
+    /// by address, once the app has read it.
+    pub(crate) last_active: Option<Arc<HashMap<ChatId, i64>>>,
+    pub(crate) inactive: Option<Inactive>,
+    pub(crate) bulk: Option<Bulk>,
+    /// What the last tool did, or why it could not.
+    pub(crate) note: Option<SharedString>,
+    /// Who could not be added in bulk, and why, by number.
+    pub(crate) failures: Vec<(String, String)>,
+}
+
+impl ProfilePanel {
+    /// Shows when each member last wrote, from the history on this
+    /// computer only, as the app read it.
+    pub fn set_last_active(&mut self, last_active: HashMap<ChatId, i64>, cx: &mut Context<Self>) {
+        self.tools.last_active = Some(Arc::new(last_active));
+        cx.notify();
+    }
+
+    /// Writes the member list as CSV where the user picks, starting in
+    /// the downloads folder as saving an attachment does. WhatsApp
+    /// does not say when someone joined, so that column stays blank.
+    pub(crate) fn export_members(&mut self, cx: &mut Context<Self>) {
+        let Some(group) = self.group.clone() else {
+            return;
+        };
+        let members = listed(&group.members, &self.names, |address| {
+            self.protocol.read(cx).is_own(address)
+        });
+        let mut text = String::from("name,number,admin,joined\n");
+        for member in &members {
+            let name = if member.own {
+                self.title.to_string()
+            } else {
+                member.name.trim_start_matches("~ ").to_owned()
+            };
+            let number = member
+                .phone
+                .clone()
+                .or_else(|| member.address.phone_number())
+                .unwrap_or_default();
+            let admin = if member.role == Role::Member {
+                "no"
+            } else {
+                "yes"
+            };
+            text.push_str(&format!(
+                "{},{},{},\n",
+                csv_field(&name),
+                csv_field(&number),
+                admin
+            ));
+        }
+        let Some(dir) = dirs::download_dir().or_else(dirs::home_dir) else {
+            self.tools.note = Some(cx.tr("No folder to save the member list in").into());
+            cx.notify();
+            return;
+        };
+        let file = format!("{}-members.csv", file_name(&self.title));
+        let picking = cx.prompt_for_new_path(&dir, Some(&file));
+        cx.spawn(async move |this, cx| {
+            let dest = match picking.await {
+                Ok(Ok(Some(dest))) => dest,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "could not ask where to save the member list");
+                    return;
+                }
+            };
+            let written = cx
+                .background_spawn(async move { std::fs::write(&dest, text) })
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.tools.note = Some(match written {
+                    Ok(()) => cx.tr("Member list exported").into(),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not export the member list");
+                        cx.tr("Could not export the member list").into()
+                    }
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the pasted numbers and asks before adding anyone.
+    pub(crate) fn check_bulk(&mut self, cx: &mut Context<Self>) {
+        let Some(bulk) = &self.tools.bulk else {
+            return;
+        };
+        let text = bulk.input.read(cx).text().to_owned();
+        let existing: HashSet<String> = self
+            .group
+            .as_ref()
+            .map(|group| {
+                group
+                    .members
+                    .iter()
+                    .filter_map(|member| {
+                        member
+                            .phone
+                            .as_ref()
+                            .or(Some(&member.address))
+                            .and_then(digits_of)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let parsed = parse_numbers(&text, &existing);
+        if let Some(bulk) = &mut self.tools.bulk {
+            bulk.confirm = Some(parsed);
+        }
+        self.tools.failures.clear();
+        self.tools.note = None;
+        cx.notify();
+    }
+
+    /// Adds `people` one by one, saying how far it has got and who
+    /// could not be added and why.
+    pub(crate) fn add_in_bulk(&mut self, people: Vec<ChatId>, cx: &mut Context<Self>) {
+        if people.is_empty() {
+            return;
+        }
+        let refused = cx
+            .tr("their privacy settings may not allow being added")
+            .to_owned();
+        if let Some(bulk) = &mut self.tools.bulk {
+            bulk.confirm = None;
+            bulk.progress = Some((0, people.len()));
+            bulk.stop = false;
+        }
+        self.tools.failures.clear();
+        self.tools.note = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let total = people.len();
+            let mut added = 0_usize;
+            for (index, person) in people.into_iter().enumerate() {
+                let number = person
+                    .phone_number()
+                    .unwrap_or_else(|| person.as_str().to_owned());
+                let adding = this.update(cx, |panel, cx| {
+                    let bulk = panel.tools.bulk.as_mut()?;
+                    if bulk.stop {
+                        return None;
+                    }
+                    bulk.progress = Some((index, total));
+                    cx.notify();
+                    let chat = panel.chat.clone();
+                    Some(panel.protocol.read(cx).change_group_members(
+                        &chat,
+                        MemberChange::Add,
+                        std::slice::from_ref(&person),
+                        cx,
+                    ))
+                });
+                let Ok(Some(adding)) = adding else {
+                    break;
+                };
+                let failure = match adding.await {
+                    Ok(refused_people) if refused_people.is_empty() => None,
+                    Ok(_) => Some(refused.clone()),
+                    Err(error) => Some(error.to_string()),
+                };
+                if failure.is_none() {
+                    added += 1;
+                }
+                let _ = this.update(cx, |panel, cx| {
+                    if let Some(reason) = failure {
+                        panel.tools.failures.push((number, reason));
+                    }
+                    if let Some(bulk) = &mut panel.tools.bulk {
+                        bulk.progress = Some((index + 1, total));
+                    }
+                    cx.notify();
+                });
+            }
+            let _ = this.update(cx, |panel, cx| {
+                if let Some(bulk) = &mut panel.tools.bulk {
+                    bulk.progress = None;
+                }
+                panel.tools.note = Some(
+                    fill(
+                        cx.tr("{added} of {total} added"),
+                        &[("added", &added.to_string()), ("total", &total.to_string())],
+                    )
+                    .into(),
+                );
+                panel.reload_group(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// The numbers in `text`, one per line or split by commas, normalized
+/// to digits with their country code: `+55 11 98765-4321`,
+/// `0055…` and `5511987654321` are the same person. Numbers already
+/// in the group (`existing`, by digits) are counted, not added again.
+pub(crate) fn parse_numbers(text: &str, existing: &HashSet<String>) -> Parsed {
+    let mut parsed = Parsed::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    for token in text.split(['\n', '\r', ',', ';']) {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let Some(digits) = normalize(token) else {
+            parsed.invalid.push(token.to_owned());
+            continue;
+        };
+        if !seen.insert(digits.clone()) {
+            continue;
+        }
+        if existing.contains(&digits) {
+            parsed.already += 1;
+            continue;
+        }
+        parsed
+            .people
+            .push(ChatId::new(&format!("{digits}@s.whatsapp.net")));
+    }
+    parsed
+}
+
+/// `token` as digits with country code, when it reads as a phone
+/// number: 8 to 15 digits, written with the signs numbers use.
+fn normalize(token: &str) -> Option<String> {
+    if !token
+        .chars()
+        .all(|c| c.is_ascii_digit() || " +-().".contains(c))
+    {
+        return None;
+    }
+    let digits: String = token.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.strip_prefix("00").unwrap_or(&digits);
+    (8..=15).contains(&digits.len()).then(|| digits.to_owned())
+}
+
+/// The digits of a phone-number address, when it carries one.
+fn digits_of(address: &ChatId) -> Option<String> {
+    let user = address.as_str().strip_suffix("@s.whatsapp.net")?;
+    user.chars()
+        .all(|c| c.is_ascii_digit())
+        .then(|| user.to_owned())
+}
+
+/// One CSV field, quoted when it holds a comma, quote or new line.
+fn csv_field(text: &str) -> String {
+    if text.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text.to_owned()
+    }
+}
+
+/// `title` as a file name may hold it.
+fn file_name(title: &str) -> String {
+    let name: String = title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let name = name.trim().trim_matches('-').trim();
+    if name.is_empty() {
+        "group".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_numbers_normalize_and_dedupe() {
+        let existing = HashSet::from(["5511911111111".to_owned()]);
+        let parsed = parse_numbers(
+            "+55 11 98765-4321\n0055 11 98765 4321, 5511911111111; not a number\n123",
+            &existing,
+        );
+        assert_eq!(parsed.people.len(), 1);
+        assert_eq!(parsed.people[0].as_str(), "5511987654321@s.whatsapp.net");
+        assert_eq!(parsed.already, 1);
+        assert_eq!(parsed.invalid, ["not a number", "123"]);
+    }
+}

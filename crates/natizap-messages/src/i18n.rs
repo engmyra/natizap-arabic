@@ -4,6 +4,12 @@ use natizap_ui::Catalog;
 
 /// The translations of this crate's text.
 pub const PT_BR: Catalog = &[
+    // The privacy blur's cover.
+    ("Blurred", "Desfocado"),
+    (
+        "Hover or click to show",
+        "Passe o mouse ou clique para mostrar",
+    ),
     // What the user missed, summed up.
     ("Sum up what I missed", "Resumir o que perdi"),
     ("Sum up", "Resumir"),
@@ -96,8 +102,8 @@ pub const PT_BR: Catalog = &[
     ("From", "De"),
     ("To", "Até"),
     (
-        "Only what natizap has here is exported: history that never synced to this computer and attachments not downloaded yet are left out.",
-        "Só o que o natizap tem aqui é exportado: histórico que nunca sincronizou neste computador e anexos ainda não baixados ficam de fora.",
+        "Only what YAYAChats has here is exported: history that never synced to this computer and attachments not downloaded yet are left out.",
+        "Só o que o YAYAChats tem aqui é exportado: histórico que nunca sincronizou neste computador e anexos ainda não baixados ficam de fora.",
     ),
     ("Export…", "Exportar…"),
     ("Scheduled and reminders", "Agendadas e lembretes"),
@@ -150,9 +156,9 @@ pub const PT_BR: Catalog = &[
     ("Show original", "Ver original"),
     ("Translate on this computer?", "Traduzir neste computador?"),
     (
-        "natizap downloads {size} MB of translation models once. Messages are \
+        "YAYAChats downloads {size} MB of translation models once. Messages are \
          then translated here: they never leave your computer.",
-        "O natizap baixa {size} MB de modelos de tradução uma vez. As mensagens \
+        "O YAYAChats baixa {size} MB de modelos de tradução uma vez. As mensagens \
          passam a ser traduzidas aqui: elas nunca saem do seu computador.",
     ),
     (
@@ -172,9 +178,9 @@ pub const PT_BR: Catalog = &[
         "Transcrever mensagens de voz neste computador?",
     ),
     (
-        "natizap downloads a {size} MB speech model once. Voice notes are then turned into \
+        "YAYAChats downloads a {size} MB speech model once. Voice notes are then turned into \
          text here: their sound never leaves your computer.",
-        "O natizap baixa uma vez um modelo de fala de {size} MB. Depois, as mensagens de voz \
+        "O YAYAChats baixa uma vez um modelo de fala de {size} MB. Depois, as mensagens de voz \
          viram texto aqui: o som delas nunca sai do seu computador.",
     ),
     ("Download and transcribe", "Baixar e transcrever"),
@@ -230,8 +236,8 @@ pub const PT_BR: Catalog = &[
         "Isso não é uma data e hora futura. Escreva como 2026-12-31 09:00.",
     ),
     (
-        "natizap tells you, even with the window closed.",
-        "O natizap avisa, mesmo com a janela fechada.",
+        "YAYAChats tells you, even with the window closed.",
+        "O YAYAChats avisa, mesmo com a janela fechada.",
     ),
     ("Unstar", "Desfavoritar"),
     ("Add to favorites", "Adicionar às favoritas"),
@@ -265,6 +271,20 @@ pub const PT_BR: Catalog = &[
         "You can unpin at any time.",
         "Você pode desafixar a qualquer momento.",
     ),
+    ("Select all", "Selecionar tudo"),
+    ("Select none", "Selecionar nenhuma"),
+    ("Select messages", "Selecionar mensagens"),
+    ("Export selected", "Exportar selecionadas"),
+    (
+        "The selected messages only. Attachments not downloaded yet and \
+         messages that open only once are left out.",
+        "Só as mensagens selecionadas. Anexos ainda não baixados e \
+         mensagens de visualização única ficam de fora.",
+    ),
+    (
+        "Yours can be deleted for everyone; the rest are deleted only from your devices.",
+        "As suas podem ser apagadas para todos; as outras, só dos seus aparelhos.",
+    ),
     ("1 selected", "1 selecionada"),
     ("{count} selected", "{count} selecionadas"),
     ("Message info", "Dados da mensagem"),
@@ -281,6 +301,8 @@ pub const PT_BR: Catalog = &[
     ("Emoji", "Emoji"),
     ("Emoji and stickers", "Emoji e figurinhas"),
     ("Stickers", "Figurinhas"),
+    ("Play sticker sound", "Ouvir som da figurinha"),
+    ("Pause sticker sound", "Pausar som da figurinha"),
     // GIFs.
     ("GIFs", "GIFs"),
     ("Search GIFs", "Pesquisar GIFs"),
@@ -313,9 +335,9 @@ pub const PT_BR: Catalog = &[
     ("Recording a video message", "Gravando mensagem de vídeo"),
     ("Opening the camera…", "Abrindo a câmera…"),
     (
-        "The camera could not be opened. Check that natizap may use it in your system's \
+        "The camera could not be opened. Check that YAYAChats may use it in your system's \
          privacy settings.",
-        "Não foi possível abrir a câmera. Confira se o natizap pode usá-la nas \
+        "Não foi possível abrir a câmera. Confira se o YAYAChats pode usá-la nas \
          configurações de privacidade do sistema.",
     ),
     (
@@ -328,9 +350,9 @@ pub const PT_BR: Catalog = &[
         "Nenhum microfone foi encontrado.",
     ),
     (
-        "The microphone could not be opened. Check that natizap may use it in your system's \
+        "The microphone could not be opened. Check that YAYAChats may use it in your system's \
          privacy settings.",
-        "Não foi possível abrir o microfone. Confira se o natizap pode usá-lo nas \
+        "Não foi possível abrir o microfone. Confira se o YAYAChats pode usá-lo nas \
          configurações de privacidade do sistema.",
     ),
     (
@@ -475,8 +497,8 @@ pub const PT_BR: Catalog = &[
         "Cada arquivo baixado daqui em diante, numa pasta para o seu número, depois uma para cada conversa",
     ),
     (
-        "Downloads go to natizap's own folder. Choose one to keep them in a folder for each chat instead",
-        "Os downloads vão para a pasta do natizap. Escolha uma para guardá-los numa pasta para cada conversa",
+        "Downloads go to YAYAChats's own folder. Choose one to keep them in a folder for each chat instead",
+        "Os downloads vão para a pasta do YAYAChats. Escolha uma para guardá-los numa pasta para cada conversa",
     ),
     ("Choose folder…", "Escolher pasta…"),
     ("Stop", "Parar"),
@@ -528,9 +550,9 @@ pub const PT_BR: Catalog = &[
     ),
     ("Dictate on this computer?", "Ditar neste computador?"),
     (
-        "natizap downloads a {size} MB speech model once. What you say is then \
+        "YAYAChats downloads a {size} MB speech model once. What you say is then \
          written down here: your voice never leaves your computer.",
-        "O natizap baixa uma vez um modelo de fala de {size} MB. O que você diz \
+        "O YAYAChats baixa uma vez um modelo de fala de {size} MB. O que você diz \
          passa a ser escrito aqui: sua voz nunca sai do seu computador.",
     ),
     (
@@ -556,6 +578,63 @@ pub const PT_BR: Catalog = &[
     (
         "A faint grid of dots behind the messages",
         "Uma grade suave de pontos atrás das mensagens",
+    ),
+    // The Storage page.
+    ("{size} in {count} files", "{size} em {count} arquivos"),
+    ("{size} · {count} files", "{size} · {count} arquivos"),
+    ("Scanning…", "Analisando…"),
+    ("Scan again", "Analisar de novo"),
+    (
+        "{count} files deleted, {size} freed.",
+        "{count} arquivos apagados, {size} liberados.",
+    ),
+    (
+        "Locked chats and messages that open only once count in the total, but are left out of the lists and cleanups below.",
+        "Conversas trancadas e mensagens de visualização única contam no total, mas ficam fora das listas e limpezas abaixo.",
+    ),
+    ("By type", "Por tipo"),
+    ("By chat", "Por conversa"),
+    ("Voice", "Áudios"),
+    ("Other", "Outros"),
+    ("Locked chats", "Conversas trancadas"),
+    ("Other files", "Outros arquivos"),
+    ("Clean up…", "Limpar…"),
+    ("Largest files", "Maiores arquivos"),
+    ("No downloaded files yet.", "Nenhum arquivo baixado ainda."),
+    ("Duplicates", "Duplicados"),
+    ("Find duplicates", "Procurar duplicados"),
+    ("Looking for duplicates…", "Procurando duplicados…"),
+    ("No duplicates found.", "Nenhum duplicado encontrado."),
+    (
+        "Too many same-size files to check them all; the largest were checked first.",
+        "Arquivos demais com o mesmo tamanho para conferir todos; os maiores foram conferidos primeiro.",
+    ),
+    (
+        "Delete copies, keep one ({size})",
+        "Apagar cópias, manter uma ({size})",
+    ),
+    ("Clean up old media", "Limpar mídia antiga"),
+    ("Older than {days} days", "Mais de {days} dias"),
+    ("All chats", "Todas as conversas"),
+    (
+        "{count} files, {size}, would be deleted. Their messages stay and can be downloaded again.",
+        "{count} arquivos, {size}, seriam apagados. As mensagens ficam e podem ser baixadas de novo.",
+    ),
+    ("Delete these files…", "Apagar estes arquivos…"),
+    ("Delete {name} ({size})?", "Apagar {name} ({size})?"),
+    (
+        "Delete {count} duplicate copies?",
+        "Apagar {count} cópias duplicadas?",
+    ),
+    (
+        "Delete {count} files ({size})?",
+        "Apagar {count} arquivos ({size})?",
+    ),
+    (
+        "The files are deleted from this computer. Their messages stay \
+         and the attachments can be downloaded again.",
+        "Os arquivos são apagados deste computador. As mensagens ficam \
+         e os anexos podem ser baixados de novo.",
     ),
     // Keyboard shortcuts.
     ("Find in the chat", "Pesquisar na conversa"),

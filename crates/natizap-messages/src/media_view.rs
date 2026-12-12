@@ -232,6 +232,11 @@ fn download_ring(
                 .bg(rgb(theme.deep))
                 .cursor_pointer()
                 .hover(|disc| disc.bg(rgb(theme.raised)))
+                .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+                    if event.click_count >= 2 {
+                        cx.stop_propagation();
+                    }
+                })
                 .on_click(stop)
                 .child(ring(1.0, RING_DISC, theme.line))
                 .child(ring(download.fraction(), RING_DISC, theme.accent))

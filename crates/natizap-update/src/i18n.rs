@@ -5,12 +5,15 @@ use natizap_ui::Catalog;
 /// The translations of this crate's text.
 pub const PT_BR: Catalog = &[
     (
-        "natizap {version} is ready",
-        "natizap {version} está pronto",
+        "YAYAChats {version} is ready",
+        "YAYAChats {version} está pronto",
     ),
     ("Restart", "Reiniciar"),
     ("Installing the update…", "Instalando a atualização…"),
-    ("natizap {version} is out", "natizap {version} disponível"),
+    (
+        "YAYAChats {version} is out",
+        "YAYAChats {version} disponível",
+    ),
     ("Download", "Baixar"),
 ];
 

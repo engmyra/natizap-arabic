@@ -2,14 +2,14 @@
 //! with its picture, words, time and reactions, and its header with the
 //! follower count and the mute and unfollow buttons.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{Local, TimeZone as _};
 use gpui::prelude::*;
 use gpui::{
     Context, Entity, FontWeight, Image, ImageFormat, ListAlignment, ListState, SharedString,
-    Window, div, img, list, px, rgb,
+    Window, div, list, px, rgb,
 };
 use natizap_ui::theme::{ActiveTheme as _, DISPLAY_FONT, Theme};
 use natizap_ui::{Button, ButtonSize, ButtonVariant, Icon, Tr as _, verified_seal};
@@ -23,12 +23,16 @@ const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "�
 
 /// The posts of the channel open in the `ChannelBook`.
 pub struct ChannelFeed {
-    book: Entity<ChannelBook>,
+    pub(crate) book: Entity<ChannelBook>,
+    /// The media menu open, by post and where it was clicked.
+    pub(crate) menu: Option<(u64, gpui::Point<gpui::Pixels>)>,
     list: ListState,
     /// Each post's picture, decoded once, by post.
     pictures: HashMap<u64, Arc<Image>>,
     /// The posts the list was last laid out for, oldest first.
-    shown: Vec<Post>,
+    pub(crate) shown: Vec<Post>,
+    /// Posts whose every reaction is shown, not just the first few.
+    expanded: HashSet<u64>,
 }
 
 impl std::fmt::Debug for ChannelFeed {
@@ -49,9 +53,11 @@ impl ChannelFeed {
         .detach();
         let mut feed = Self {
             book,
+            menu: None,
             list: ListState::new(0, ListAlignment::Bottom, px(400.0)),
             pictures: HashMap::new(),
             shown: Vec::new(),
+            expanded: HashSet::new(),
         };
         feed.follow(cx);
         feed
@@ -65,7 +71,11 @@ impl ChannelFeed {
             return;
         }
         for post in &posts {
-            if let Some(bytes) = &post.thumbnail {
+            if let Some(bytes) = post
+                .media
+                .as_ref()
+                .and_then(|media| media.thumbnail.as_ref())
+            {
                 self.pictures.entry(post.server_id).or_insert_with(|| {
                     Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes.clone()))
                 });
@@ -100,11 +110,15 @@ impl ChannelFeed {
         };
         let server_id = post.server_id;
         let picture = self.pictures.get(&server_id).cloned();
-        let label = match (&post.text, post.kind) {
-            (None, Some(kind)) => Some(cx.tr(kind.label())),
-            (_, None) => Some(cx.tr("This post was deleted")),
-            (Some(_), Some(_)) => None,
+        let label = match (&post.text, post.kind, &post.media) {
+            (_, None, _) => Some(cx.tr("This post was deleted")),
+            (None, Some(kind), None) => Some(cx.tr(kind.label())),
+            _ => None,
         };
+        let tile = post
+            .media
+            .as_ref()
+            .map(|_| crate::post_media::tile(&self.book, post, picture.clone(), theme, cx));
         let time = Local
             .timestamp_opt(post.sent_at, 0)
             .single()
@@ -122,13 +136,7 @@ impl ChannelFeed {
             .rounded_xl()
             .bg(rgb(theme.raised))
             .map(|card| theme.glass_low(card))
-            .children(picture.map(|picture| {
-                img(picture)
-                    .w_full()
-                    .max_h(px(360.0))
-                    .rounded_lg()
-                    .object_fit(gpui::ObjectFit::Cover)
-            }))
+            .children(tile)
             .children(label.map(|label| {
                 div()
                     .italic()
@@ -153,9 +161,14 @@ impl ChannelFeed {
                     .child(time),
             )
             .when(!post.reactions.is_empty(), |card| {
-                card.child(reactions(&post.reactions, server_id, theme, cx))
+                card.child(reactions(
+                    post,
+                    self.expanded.contains(&server_id),
+                    theme,
+                    cx,
+                ))
             })
-            .child(quick_reactions(server_id, theme, cx));
+            .child(quick_reactions(post, theme, cx));
         div()
             .w_full()
             .px_6()
@@ -242,55 +255,165 @@ impl ChannelFeed {
     }
 }
 
-/// The counted reactions; clicking one adds the account's.
+/// How many counted reactions show before the rest fold behind a
+/// `+N` chip: a popular post can carry dozens, and a long side-by-side
+/// row of them crowds the post out.
+const SHOWN_REACTIONS: usize = 3;
+
+/// The counted reactions, compact: the leading emojis stacked over one
+/// another with the total, then a few counted chips, wrapping inside a
+/// capped width. Clicking a chip chooses it, or takes it back when it
+/// is already the account's.
 fn reactions(
-    counted: &[(String, u64)],
-    server_id: u64,
+    post: &Post,
+    expanded: bool,
     theme: Theme,
     cx: &mut Context<ChannelFeed>,
 ) -> impl IntoElement + use<> {
+    let server_id = post.server_id;
+    let counted = &post.reactions;
+    let total: u64 = counted.iter().map(|(_, count)| count).sum();
+    let shown = if expanded {
+        counted.len()
+    } else {
+        counted.len().min(SHOWN_REACTIONS)
+    };
+    let folded = counted.len() - shown;
+    let own = post.own_reaction.clone();
     div()
         .flex()
         .flex_wrap()
+        .items_center()
         .gap_1p5()
-        .children(counted.iter().enumerate().map(|(index, (emoji, count))| {
-            let chosen = emoji.clone();
+        .max_w(px(340.0))
+        .child(
             div()
-                .id(SharedString::from(format!("reaction-{server_id}-{index}")))
-                .px_2()
-                .py_0p5()
                 .flex()
                 .items_center()
-                .gap_1()
+                .pl_1()
+                .pr_2()
+                .py_0p5()
                 .rounded_full()
                 .bg(rgb(theme.pane))
                 .border_1()
                 .border_color(rgb(theme.line))
-                .text_size(px(12.5))
-                .cursor_pointer()
-                .hover(|chip| chip.border_color(rgb(theme.accent)))
-                .on_click(cx.listener(move |feed, _, _, cx| {
-                    feed.book
-                        .update(cx, |book, cx| book.react(server_id, &chosen, cx));
-                }))
-                .child(emoji.clone())
-                .child(div().text_color(rgb(theme.muted)).child(count.to_string()))
-        }))
+                .children(
+                    counted
+                        .iter()
+                        .take(5)
+                        .enumerate()
+                        .map(|(place, (emoji, _))| {
+                            div()
+                                .size(px(22.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(rgb(theme.raised))
+                                .border_1()
+                                .border_color(rgb(theme.line))
+                                .text_size(px(12.0))
+                                .when(place > 0, |disc| disc.ml(px(-7.0)))
+                                .child(emoji.clone())
+                        }),
+                )
+                .child(
+                    div()
+                        .ml_1p5()
+                        .text_size(px(12.5))
+                        .text_color(rgb(theme.muted))
+                        .child(count(total)),
+                ),
+        )
+        .children(
+            counted
+                .iter()
+                .take(shown)
+                .enumerate()
+                .map(|(index, (emoji, amount))| {
+                    let chosen = emoji.clone();
+                    let mine = own.as_deref() == Some(emoji.as_str());
+                    div()
+                        .id(SharedString::from(format!("reaction-{server_id}-{index}")))
+                        .px_1p5()
+                        .py_0p5()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .rounded_full()
+                        .when(mine, |chip| chip.bg(theme.selection))
+                        .when(!mine, |chip| chip.bg(rgb(theme.pane)))
+                        .border_1()
+                        .border_color(rgb(if mine { theme.accent } else { theme.line }))
+                        .text_size(px(12.5))
+                        .cursor_pointer()
+                        .hover(|chip| chip.border_color(rgb(theme.accent)))
+                        .on_click(cx.listener(move |feed, _, _, cx| {
+                            feed.book
+                                .update(cx, |book, cx| book.react(server_id, &chosen, cx));
+                        }))
+                        .child(emoji.clone())
+                        .child(div().text_color(rgb(theme.muted)).child(count(*amount)))
+                }),
+        )
+        .when(counted.len() > SHOWN_REACTIONS, |row| {
+            row.child(
+                div()
+                    .id(("reactions-more", server_id))
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(rgb(theme.pane))
+                    .border_1()
+                    .border_color(rgb(theme.line))
+                    .text_size(px(12.5))
+                    .text_color(rgb(theme.muted))
+                    .cursor_pointer()
+                    .hover(|chip| chip.border_color(rgb(theme.accent)))
+                    .on_click(cx.listener(move |feed, _, _, cx| {
+                        if !feed.expanded.remove(&server_id) {
+                            feed.expanded.insert(server_id);
+                        }
+                        // Heights change: lay the list out again.
+                        feed.shown.clear();
+                        feed.follow(cx);
+                        cx.notify();
+                    }))
+                    .child(if expanded {
+                        "−".to_owned()
+                    } else {
+                        format!("+{folded}")
+                    }),
+            )
+        })
+}
+
+/// A reaction count as a person reads it: `999`, `1.2K`, `3.4M`.
+fn count(amount: u64) -> String {
+    match amount {
+        0..=999 => amount.to_string(),
+        1_000..=999_999 => format!("{:.1}K", amount as f64 / 1_000.0),
+        _ => format!("{:.1}M", amount as f64 / 1_000_000.0),
+    }
 }
 
 /// The row of reactions to choose from, shown while the pointer is over
-/// the post.
+/// the post; the account's own is ringed.
 fn quick_reactions(
-    server_id: u64,
+    post: &Post,
     theme: Theme,
     cx: &mut Context<ChannelFeed>,
 ) -> impl IntoElement + use<> {
+    let server_id = post.server_id;
+    let own = post.own_reaction.clone();
     div()
         .flex()
         .gap_1()
         .invisible()
         .group_hover("post", Styled::visible)
         .children(QUICK_REACTIONS.iter().map(|&emoji| {
+            let mine = own.as_deref() == Some(emoji);
             div()
                 .id(SharedString::from(format!("react-{server_id}-{emoji}")))
                 .size(px(28.0))
@@ -298,6 +421,9 @@ fn quick_reactions(
                 .items_center()
                 .justify_center()
                 .rounded_full()
+                .border_1()
+                .border_color(rgb(if mine { theme.accent } else { theme.line }))
+                .when(mine, |button| button.bg(theme.selection))
                 .cursor_pointer()
                 .hover(|button| button.bg(theme.hover))
                 .on_click(cx.listener(move |feed, _, _, cx| {
@@ -346,6 +472,7 @@ impl Render for ChannelFeed {
             .children(header)
             .children(earlier)
             .child(div().flex_1().min_h_0().py_2().child(posts))
+            .children(self.media_menu(cx))
             .when(self.shown.is_empty() && fetching, |feed| {
                 feed.child(
                     div()

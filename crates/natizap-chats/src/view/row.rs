@@ -7,7 +7,7 @@ use gpui::{AnyElement, App, Div, FontWeight, SharedString, Stateful, div, px, re
 use natizap_protocol::ContentKind;
 use natizap_ui::i18n::weekday_name;
 use natizap_ui::theme::Theme;
-use natizap_ui::{BadgeTone, Icon, Tr as _, badge, count_label, verified_seal};
+use natizap_ui::{BadgeTone, Icon, Tr as _, badge, blur_bar, count_label, verified_seal};
 
 use super::ROW_HEIGHT;
 use super::snooze::wake_label;
@@ -25,13 +25,21 @@ pub(super) enum Line {
 }
 
 /// One chat's row; `line`, when given, shows in place of the last
-/// message, and `label_dots` are the colors of its labels' dots.
+/// message, and `label_dots` are the colors of its labels' dots. A
+/// hidden name or preview (the privacy blur) reads as a soft bar
+/// instead of its text, which is not drawn at all.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one row's whole face, handed over in one place"
+)]
 pub(super) fn chat_row(
     row: &ChatRow,
     face: AnyElement,
     typing: Option<Line>,
     label_dots: Vec<u32>,
     now: DateTime<Local>,
+    hide_name: bool,
+    hide_preview: bool,
     theme: Theme,
     cx: &App,
 ) -> Stateful<Div> {
@@ -94,8 +102,16 @@ pub(super) fn chat_row(
                                 } else {
                                     FontWeight::MEDIUM
                                 })
-                                .child(div().min_w_0().truncate().child(row.title.clone()))
-                                .when(row.verified, |title| {
+                                .child(if hide_name {
+                                    blur_bar(&row.title, 150.0, 12.0, theme).into_any_element()
+                                } else {
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(row.title.clone())
+                                        .into_any_element()
+                                })
+                                .when(row.verified && !hide_name, |title| {
                                     title.child(verified_seal(15.0, theme))
                                 }),
                         )
@@ -126,7 +142,22 @@ pub(super) fn chat_row(
                                     .map(|icon| status_icon(icon, theme)),
                             )
                         })
-                        .child(preview_text(row, typing, theme, cx))
+                        .child(if hide_preview {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .child(blur_bar(
+                                    row.preview.as_deref().unwrap_or(""),
+                                    220.0,
+                                    11.0,
+                                    theme,
+                                ))
+                                .into_any_element()
+                        } else {
+                            preview_text(row, typing, theme, cx).into_any_element()
+                        })
                         .when(row.muted, |line| {
                             line.child(status_icon(Icon::Muted, theme))
                         })

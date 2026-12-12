@@ -7,7 +7,8 @@ use gpui::{
 };
 use natizap_ui::theme::{ActiveTheme as _, DISPLAY_FONT, Theme};
 use natizap_ui::{
-    Button, ButtonVariant, Icon, TextInput, Tr as _, avatar, scrollbar, skeleton, status_ring,
+    BlurMode, Button, ButtonVariant, Icon, TextInput, Tr as _, avatar, blur_disc, scrollbar,
+    skeleton, status_ring,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -20,6 +21,7 @@ use crate::list::{ChatList, ChatRow};
 
 mod dragging;
 mod folders;
+mod followups;
 mod labels;
 mod menu;
 mod row;
@@ -73,8 +75,6 @@ pub struct ChatListView {
     drafts: HashMap<ChatId, SharedString>,
     /// Folded to a column of pictures, too narrow for names.
     folded: bool,
-    /// The colored labels put on chats, kept on this computer.
-    labels: crate::labels::Labels,
     /// The label whose chats alone show, when a pill is lit.
     active_label: Option<String>,
     /// Making or editing a label: the dialog, its name field and
@@ -87,6 +87,12 @@ pub struct ChatListView {
     label_bad: bool,
     /// Picking when a snoozed chat wakes, and which chat.
     snooze_picker: Option<(ChatId, Entity<natizap_ui::DateTimePicker>)>,
+    /// How much the privacy blur hides, as the app tells it.
+    blur_mode: BlurMode,
+    /// The panic blur, hiding everything until its shortcut again.
+    panic_blur: bool,
+    /// The chat the pointer rests on, shown while it does.
+    hovered: Option<ChatId>,
 }
 
 /// The user picked a chat in the list.
@@ -131,7 +137,6 @@ impl ChatListView {
         cx.observe(&list, |_, _, cx| cx.notify()).detach();
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let search = cx.new(|cx| TextInput::new("Search", cx));
-        let labels = crate::labels::Labels::load(list.read(cx).labels_path());
         let label_input = cx.new(|cx| TextInput::new("VIP", cx));
         // Typing narrows the list, and searches the messages.
         cx.observe(&search, |view, _, cx| {
@@ -158,7 +163,6 @@ impl ChatListView {
             popup: None,
             drafts: HashMap::new(),
             folded: false,
-            labels,
             active_label: None,
             label_form: None,
             label_for: None,
@@ -166,6 +170,9 @@ impl ChatListView {
             label_color: natizap_ui::theme::LABEL_COLORS[0].0,
             label_bad: false,
             snooze_picker: None,
+            blur_mode: BlurMode::Off,
+            panic_blur: false,
+            hovered: None,
         }
     }
 
@@ -223,6 +230,20 @@ impl ChatListView {
         cx.notify();
     }
 
+    /// Hides as much of the chats as `mode` says, or everything while
+    /// the panic blur holds; a blurred name or preview returns while
+    /// the pointer rests on its row. A change forgets the hovered row,
+    /// so pressing the panic shortcut with the pointer already resting
+    /// on a chat still hides it until it is hovered afresh.
+    pub fn set_blur(&mut self, mode: BlurMode, panic: bool, cx: &mut Context<Self>) {
+        if self.blur_mode != mode || self.panic_blur != panic {
+            self.blur_mode = mode;
+            self.panic_blur = panic;
+            self.hovered = None;
+            cx.notify();
+        }
+    }
+
     fn select(&mut self, row: ChatRow, cx: &mut Context<Self>) {
         self.selected = Some(row.id.clone());
         cx.emit(ChatSelected(row));
@@ -243,7 +264,7 @@ impl Render for ChatListView {
                 .pt_3()
                 .text_color(rgb(theme.text))
                 .child(Self::chats(rows, &self.scroll, cx))
-                .children(self.popup(cx))
+                .children(self.popup(window, cx))
                 .into_any_element();
         }
         let list = self.list.read(cx);
@@ -259,7 +280,14 @@ impl Render for ChatListView {
             !query.trim().is_empty() || self.filter != Filter::All || self.active_label.is_some();
 
         let nothing_yet = source.is_empty();
-        let body = if let Some(searching) = self.searching(rows.clone(), cx) {
+        let due_badge = list.crm_due_badge();
+        let has_follow_ups = !list.crm_follow_ups().is_empty();
+        let body = if self.filter == Filter::FollowUps
+            && self.folder == Folder::Chats
+            && query.trim().is_empty()
+        {
+            self.follow_ups_body(cx).into_any_element()
+        } else if let Some(searching) = self.searching(rows.clone(), cx) {
             searching
         } else if rows.is_empty() && nothing_yet && self.syncing {
             placeholder_rows(theme).into_any_element()
@@ -307,6 +335,8 @@ impl Render for ChatListView {
                 panel.child(div().pt_2p5().child(chips(
                     self.filter,
                     unread,
+                    due_badge,
+                    has_follow_ups || self.filter == Filter::FollowUps,
                     move |filter, cx| {
                         let _ = view.update(cx, |view, cx| {
                             view.filter = filter;
@@ -333,7 +363,7 @@ impl Render for ChatListView {
             .child(body)
             .children(self.label_dialog(cx))
             .children(self.snooze_dialog(cx))
-            .children(self.popup(cx))
+            .children(self.popup(window, cx))
             .into_any_element()
     }
 }
@@ -375,11 +405,7 @@ impl ChatListView {
                         let selected = this.selected.as_ref() == Some(&row.id)
                             || matches!(
                                 &this.popup,
-                                Some(
-                                    ChatPopup::Menu(chat, _)
-                                        | ChatPopup::Download(chat, _)
-                                        | ChatPopup::Labels(chat, _)
-                                ) if *chat == row.id
+                                Some(ChatPopup::Menu(chat, _, _)) if *chat == row.id
                             );
                         let clicked = row.clone();
                         let pressed = row.id.clone();
@@ -429,23 +455,70 @@ impl ChatListView {
                                 .map(Line::Typing)
                                 .or(draft),
                         };
+                        // The privacy blur: a name or preview hides
+                        // behind a bar until the pointer rests here.
+                        let resting = this.hovered.as_ref() == Some(&row.id);
+                        let hide_name = !resting
+                            && (this.panic_blur || this.blur_mode.obscures_names() || row.blurred);
+                        let hide_preview = !resting
+                            && (this.panic_blur
+                                || this.blur_mode.obscures_previews()
+                                || row.blurred);
+                        let face = if hide_name {
+                            blur_disc(AVATAR_SIZE, theme).into_any_element()
+                        } else {
+                            face
+                        };
                         let shown = if this.folded {
                             folded_row(row, face, theme)
                         } else {
                             // The chat's labels as dots, four at most.
                             let dots: Vec<u32> = this
-                                .labels
+                                .list
+                                .read(cx)
+                                .labels()
                                 .carried(&row.addresses, &row.id)
                                 .iter()
                                 .take(4)
                                 .map(|label| dot_color(label))
                                 .collect();
-                            chat_row(row, face, line, dots, now, theme, cx)
+                            chat_row(
+                                row,
+                                face,
+                                line,
+                                dots,
+                                now,
+                                hide_name,
+                                hide_preview,
+                                theme,
+                                cx,
+                            )
                         };
                         let dragged = DraggedChat(clicked.clone());
                         let tabbed = clicked.clone();
+                        // Only a row something hides on tracks the
+                        // pointer, so an unblurred list never redraws
+                        // for a hover.
+                        let tracks_hover =
+                            this.panic_blur || this.blur_mode != BlurMode::Off || row.blurred;
+                        let hovered_id = row.id.clone();
                         div().w_full().px_2().child(
                             shown
+                                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                    if !tracks_hover {
+                                        return;
+                                    }
+                                    let now = hovered.then(|| hovered_id.clone());
+                                    if *hovered {
+                                        if this.hovered != now {
+                                            this.hovered = now;
+                                            cx.notify();
+                                        }
+                                    } else if this.hovered.as_ref() == Some(&hovered_id) {
+                                        this.hovered = None;
+                                        cx.notify();
+                                    }
+                                }))
                                 // The open chat sits under a lens of glass.
                                 .when(selected, |row| theme.glass_low(row.bg(rgb(theme.raised))))
                                 .on_drag(dragged, DraggedChat::chip)

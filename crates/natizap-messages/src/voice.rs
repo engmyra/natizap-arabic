@@ -46,6 +46,11 @@ struct Current {
     /// `None` while the file downloads.
     playback: Option<Playback>,
     paused: bool,
+    /// The speed this one plays at: the chosen one for a note, always
+    /// normal for a sticker's sound.
+    speed: Speed,
+    /// A sticker's sound, not a note: nothing follows it when it ends.
+    sticker: bool,
 }
 
 impl Voices {
@@ -53,6 +58,28 @@ impl Voices {
     /// Returns whether its file has to be downloaded first; it starts once
     /// [`Self::downloaded`] reports it.
     pub(crate) fn toggle(&mut self, message_id: &SharedString, file: Option<&Path>) -> bool {
+        let speed = self.speed;
+        self.toggle_at(message_id, file, speed, false)
+    }
+
+    /// Plays or pauses a sticker's sound, at normal speed whatever speed
+    /// notes play at. Returns whether its file has to be downloaded
+    /// first, as [`Self::toggle`] does.
+    pub(crate) fn toggle_sticker(
+        &mut self,
+        message_id: &SharedString,
+        file: Option<&Path>,
+    ) -> bool {
+        self.toggle_at(message_id, file, Speed::Normal, true)
+    }
+
+    fn toggle_at(
+        &mut self,
+        message_id: &SharedString,
+        file: Option<&Path>,
+        speed: Speed,
+        sticker: bool,
+    ) -> bool {
         if let Some(current) = self
             .current
             .as_mut()
@@ -61,17 +88,22 @@ impl Voices {
             if let Some(playback) = &current.playback {
                 current.paused = !current.paused;
                 playback.set_paused(current.paused);
+                return false;
             }
-            return false;
+            // Still waiting on its file: asking again retries the
+            // download, which the log deduplicates while it runs.
+            return true;
         }
         let playback = file
             .filter(|file| file.exists())
-            .map(|file| start(file, self.speed));
+            .map(|file| start(file, speed));
         let must_download = playback.is_none();
         self.current = Some(Current {
             message_id: message_id.clone(),
             playback,
             paused: false,
+            speed,
+            sticker,
         });
         must_download
     }
@@ -79,13 +111,12 @@ impl Voices {
     /// The file of `message_id` is on disk: plays it if it is still the
     /// note waiting for it.
     pub(crate) fn downloaded(&mut self, message_id: &str, file: &Path) {
-        let speed = self.speed;
         if let Some(current) = self
             .current
             .as_mut()
             .filter(|current| current.message_id == message_id && current.playback.is_none())
         {
-            current.playback = Some(start(file, speed));
+            current.playback = Some(start(file, current.speed));
         }
     }
 
@@ -134,7 +165,12 @@ impl Voices {
         if !status.ended || status.error.is_some() {
             return None;
         }
-        self.current.take().map(|current| current.message_id)
+        // A sticker's sound ends alone; only a note hands over to the
+        // next one.
+        self.current
+            .take()
+            .filter(|current| !current.sticker)
+            .map(|current| current.message_id)
     }
 
     /// Stops playing, e.g. when another chat opens.

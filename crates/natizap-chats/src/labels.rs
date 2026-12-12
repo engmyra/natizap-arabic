@@ -1,108 +1,269 @@
-//! Colored labels the user puts on chats, kept on this computer in
-//! `labels.conf` beside `chats.db`: one `label` line per label and one
-//! `assign` line per chat carrying it. The phone's lists are not synced
-//! here; these are natizap's own.
+//! Colored labels put on chats, kept in `labels.conf` beside
+//! `chats.db`, and synced with the phone's lists through WhatsApp's
+//! app state when sync is on.
+//!
+//! A label the phone knows carries its id there (`remote`); one made
+//! here and not yet sent has none. Every change is stamped, here and
+//! on the phone, and the newer stamp wins when the two disagree
+//! (last write wins): the phone replays its whole label state on
+//! every launch, so an older replay must never undo a newer local
+//! change whose push is still in flight or failed. Deletions and
+//! unassignments leave tombstones for the same reason, and an
+//! association that arrives before its label's definition is kept
+//! aside until the definition lands.
+//!
+//! Only the phone's custom lists are taken in. Its built-in lists
+//! (Unread, Favorites, Groups, …) and predefined business labels
+//! already have their own places in natizap, and editing them from
+//! here would fight the phone; they are logged and left alone.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use natizap_protocol::ChatId;
+use natizap_protocol::{ChatId, PhoneLabel};
 use natizap_ui::theme::LABEL_COLORS;
 
-/// One label: what it is called and which palette color its dot wears.
+mod phone;
+
+pub(crate) use phone::{PhoneAssign, PhoneEdit};
+
+/// The kind number of a custom list (`LabelEditAction.ListType`).
+const CUSTOM: i32 = 5;
+
+/// One label: what it is called, which palette color its dot wears,
+/// and what the phone calls it, once it knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Label {
     pub(crate) name: String,
     /// A key of [`LABEL_COLORS`].
     pub(crate) color: &'static str,
+    /// The phone's side of this label, once synced.
+    pub(crate) remote: Option<Remote>,
+    /// When it last changed, here or on the phone (Unix ms).
+    pub(crate) updated_ms: i64,
 }
 
-/// Every label, and which chats carry each, by label name.
-#[derive(Debug, Default)]
+/// A label as the phone keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Remote {
+    pub(crate) id: String,
+    /// WhatsApp's color index, kept as sent so a color natizap's
+    /// smaller palette only approximates round-trips unchanged.
+    pub(crate) color: i32,
+    pub(crate) kind: Option<i32>,
+    pub(crate) order: Option<i32>,
+    pub(crate) predefined: Option<i32>,
+}
+
+/// Whether a chat carries a label, and when that last changed. Off
+/// entries are tombstones: a replayed older "on" must not undo them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Assign {
+    on: bool,
+    updated_ms: i64,
+}
+
+/// An association for a label whose definition has not arrived yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Orphan {
+    remote_id: String,
+    chat: ChatId,
+    on: bool,
+    updated_ms: i64,
+}
+
+/// Every label, which chats carry each, and the sync leftovers
+/// (tombstones and associations waiting for their label).
+#[derive(Debug)]
 pub(crate) struct Labels {
     pub(crate) all: Vec<Label>,
-    pub(crate) assigned: HashMap<ChatId, HashSet<String>>,
+    assigned: HashMap<ChatId, HashMap<String, Assign>>,
+    orphans: Vec<Orphan>,
+    /// Labels deleted here or on the phone: id and when.
+    gone: Vec<(String, i64)>,
+    /// Whether labels sync with the phone at all.
+    sync: bool,
+}
+
+impl Default for Labels {
+    fn default() -> Self {
+        Self {
+            all: Vec::new(),
+            assigned: HashMap::new(),
+            orphans: Vec::new(),
+            gone: Vec::new(),
+            // On unless the user turned it off: incoming changes are
+            // idempotent and stamped, and a failed push never undoes
+            // the local change.
+            sync: true,
+        }
+    }
 }
 
 impl Labels {
     /// Reads `path`; a missing or unreadable file is no labels yet.
+    /// Lines from before sync (three fields) still read.
     pub(crate) fn load(path: &Path) -> Self {
         let mut labels = Self::default();
         let Ok(text) = std::fs::read_to_string(path) else {
             return labels;
         };
         for line in text.lines() {
-            let mut parts = line.split('\t');
-            match (parts.next(), parts.next(), parts.next()) {
-                (Some("label"), Some(name), Some(color)) if !name.is_empty() => {
-                    if !labels.all.iter().any(|label| label.name == name) {
+            let parts: Vec<&str> = line.split('\t').collect();
+            match parts.as_slice() {
+                ["sync", on] => labels.sync = *on != "off",
+                ["label", name, color, rest @ ..] if !name.is_empty() => {
+                    if !labels.all.iter().any(|label| label.name == *name) {
                         labels.all.push(Label {
-                            name: name.to_owned(),
+                            name: (*name).to_owned(),
                             color: color_key(color),
+                            remote: remote_of(rest),
+                            updated_ms: number(rest.get(5)),
                         });
                     }
                 }
-                (Some("assign"), Some(chat), Some(name)) => {
+                ["assign", chat, name, rest @ ..] => {
                     labels
                         .assigned
                         .entry(ChatId::new(chat))
                         .or_default()
-                        .insert(name.to_owned());
+                        .insert(
+                            (*name).to_owned(),
+                            Assign {
+                                on: rest.first() != Some(&"off"),
+                                updated_ms: number(rest.get(1)),
+                            },
+                        );
+                }
+                ["orphan", remote_id, chat, on, updated] => labels.orphans.push(Orphan {
+                    remote_id: (*remote_id).to_owned(),
+                    chat: ChatId::new(chat),
+                    on: *on != "off",
+                    updated_ms: number(Some(updated)),
+                }),
+                ["gone", remote_id, updated] => {
+                    labels
+                        .gone
+                        .push(((*remote_id).to_owned(), number(Some(updated))));
                 }
                 _ => {}
             }
         }
         // Assignments to labels that no longer exist mean nothing.
-        let known: HashSet<&str> = labels.all.iter().map(|label| label.name.as_str()).collect();
+        let known: Vec<&str> = labels.all.iter().map(|label| label.name.as_str()).collect();
         for names in labels.assigned.values_mut() {
-            names.retain(|name| known.contains(name.as_str()));
+            names.retain(|name, _| known.contains(&name.as_str()));
         }
         labels.assigned.retain(|_, names| !names.is_empty());
         labels
     }
 
-    /// Writes every label and assignment to `path`.
+    /// Writes every label, assignment and tombstone to `path`.
     pub(crate) fn save(&self, path: &Path) {
-        let mut text = String::new();
+        let mut text = format!("sync\t{}\n", if self.sync { "on" } else { "off" });
         for label in &self.all {
-            text.push_str(&format!("label\t{}\t{}\n", label.name, label.color));
+            let remote = label.remote.as_ref().map_or_else(
+                || "-\t-\t-\t-\t-".to_owned(),
+                |remote| {
+                    format!(
+                        "{}\t{}\t{}\t{}\t{}",
+                        remote.id,
+                        remote.color,
+                        shown(remote.kind),
+                        shown(remote.order),
+                        shown(remote.predefined)
+                    )
+                },
+            );
+            text.push_str(&format!(
+                "label\t{}\t{}\t{remote}\t{}\n",
+                label.name, label.color, label.updated_ms
+            ));
         }
         let mut assigned: Vec<_> = self.assigned.iter().collect();
         assigned.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         for (chat, names) in assigned {
             let mut names: Vec<_> = names.iter().collect();
-            names.sort();
-            for name in names {
-                text.push_str(&format!("assign\t{}\t{name}\n", chat.as_str()));
+            names.sort_by(|a, b| a.0.cmp(b.0));
+            for (name, assign) in names {
+                text.push_str(&format!(
+                    "assign\t{}\t{name}\t{}\t{}\n",
+                    chat.as_str(),
+                    if assign.on { "on" } else { "off" },
+                    assign.updated_ms
+                ));
             }
+        }
+        for orphan in &self.orphans {
+            text.push_str(&format!(
+                "orphan\t{}\t{}\t{}\t{}\n",
+                orphan.remote_id,
+                orphan.chat.as_str(),
+                if orphan.on { "on" } else { "off" },
+                orphan.updated_ms
+            ));
+        }
+        for (remote_id, updated_ms) in &self.gone {
+            text.push_str(&format!("gone\t{remote_id}\t{updated_ms}\n"));
         }
         if let Err(error) = std::fs::write(path, text) {
             tracing::warn!(%error, path = %path.display(), "could not keep the labels");
         }
     }
 
+    /// Whether labels sync with the phone.
+    pub(crate) fn sync(&self) -> bool {
+        self.sync
+    }
+
+    /// Turns sync with the phone on or off.
+    pub(crate) fn set_sync(&mut self, on: bool) {
+        self.sync = on;
+    }
+
+    /// How many labels the phone knows.
+    pub(crate) fn synced_count(&self) -> usize {
+        self.all
+            .iter()
+            .filter(|label| label.remote.is_some())
+            .count()
+    }
+
+    /// The label called `name`, when there is one.
+    pub(crate) fn get(&self, name: &str) -> Option<&Label> {
+        self.all.iter().find(|label| label.name == name)
+    }
+
     /// Adds a label called `name` wearing `color`; `false` when the name
     /// is empty, holds a tab, or is taken already.
     pub(crate) fn add(&mut self, name: &str, color: &'static str) -> bool {
         let name = name.trim();
-        if name.is_empty() || name.contains('\t') || self.all.iter().any(|label| label.name == name)
-        {
+        if name.is_empty() || name.contains('\t') || self.get(name).is_some() {
             return false;
         }
         self.all.push(Label {
             name: name.to_owned(),
             color,
+            remote: None,
+            updated_ms: now_ms(),
         });
         true
     }
 
-    /// Removes the label called `name` and every assignment of it.
-    pub(crate) fn remove(&mut self, name: &str) {
-        self.all.retain(|label| label.name != name);
+    /// Removes the label called `name` and every assignment of it,
+    /// handing back what was removed so its deletion can be sent.
+    pub(crate) fn remove(&mut self, name: &str) -> Option<Label> {
+        let at = self.all.iter().position(|label| label.name == name)?;
+        let label = self.all.remove(at);
         for names in self.assigned.values_mut() {
             names.remove(name);
         }
         self.assigned.retain(|_, names| !names.is_empty());
+        if let Some(remote) = &label.remote {
+            self.remember_gone(&remote.id, now_ms());
+        }
+        Some(label)
     }
 
     /// Renames the label called `old` to `new`, wearing `color` from
@@ -110,10 +271,7 @@ impl Labels {
     /// is empty, holds a tab, or another label has it already.
     pub(crate) fn rename(&mut self, old: &str, new: &str, color: &'static str) -> bool {
         let new = new.trim();
-        if new.is_empty()
-            || new.contains('\t')
-            || (new != old && self.all.iter().any(|label| label.name == new))
-        {
+        if new.is_empty() || new.contains('\t') || (new != old && self.get(new).is_some()) {
             return false;
         }
         let Some(label) = self.all.iter_mut().find(|label| label.name == old) else {
@@ -121,10 +279,18 @@ impl Labels {
         };
         label.name = new.to_owned();
         label.color = color;
+        label.updated_ms = now_ms();
+        // The phone's exact color index survives an edit that keeps
+        // the palette color it was shown as.
+        if let Some(remote) = &mut label.remote
+            && bucket(remote.color) != color
+        {
+            remote.color = color_index(color);
+        }
         if new != old {
             for names in self.assigned.values_mut() {
-                if names.remove(old) {
-                    names.insert(new.to_owned());
+                if let Some(assign) = names.remove(old) {
+                    names.insert(new.to_owned(), assign);
                 }
             }
         }
@@ -133,10 +299,7 @@ impl Labels {
 
     /// Puts the label called `name` on `chat`.
     pub(crate) fn assign(&mut self, chat: &ChatId, name: &str) {
-        self.assigned
-            .entry(chat.clone())
-            .or_default()
-            .insert(name.to_owned());
+        self.set_assign(chat, name, true, now_ms());
     }
 
     /// Puts `name` on the chat `id` goes by, or takes it off every
@@ -145,16 +308,20 @@ impl Labels {
     /// carried, and taking the label off must clear that one too, or
     /// the tick would never go. Returns whether the chat carries it now.
     pub(crate) fn toggle(&mut self, addresses: &[ChatId], id: &ChatId, name: &str) -> bool {
+        let now = now_ms();
         if self.carries(addresses, name) || self.carries(std::slice::from_ref(id), name) {
             for chat in addresses.iter().chain([id]) {
-                if let Some(names) = self.assigned.get_mut(chat) {
-                    names.remove(name);
+                if self
+                    .assigned
+                    .get(chat)
+                    .is_some_and(|names| names.contains_key(name))
+                {
+                    self.set_assign(chat, name, false, now);
                 }
             }
-            self.assigned.retain(|_, names| !names.is_empty());
             false
         } else {
-            self.assign(id, name);
+            self.set_assign(id, name, true, now);
             true
         }
     }
@@ -176,9 +343,80 @@ impl Labels {
         addresses.iter().any(|chat| {
             self.assigned
                 .get(chat)
-                .is_some_and(|names| names.contains(name))
+                .and_then(|names| names.get(name))
+                .is_some_and(|assign| assign.on)
         })
     }
+
+    /// Every chat assignment of the label called `name`, tombstones
+    /// included, for sending the label's members to the phone.
+    pub(crate) fn assignments_of(&self, name: &str) -> Vec<(ChatId, bool)> {
+        self.assigned
+            .iter()
+            .filter_map(|(chat, names)| names.get(name).map(|assign| (chat.clone(), assign.on)))
+            .collect()
+    }
+
+    /// Gives the label called `name` an id on the phone if it has
+    /// none yet, and hands back its phone side. The id is a number
+    /// past every id seen and past now, as the phone's own are
+    /// numbers; whatsapp-rust documents no allocation rule, so this
+    /// is the part a phone test has to confirm.
+    pub(crate) fn ensure_remote(&mut self, name: &str) -> Option<Remote> {
+        let at = self.all.iter().position(|label| label.name == name)?;
+        if self.all[at].remote.is_none() {
+            let highest = self
+                .all
+                .iter()
+                .filter_map(|label| label.remote.as_ref())
+                .map(|remote| remote.id.as_str())
+                .chain(self.gone.iter().map(|(id, _)| id.as_str()))
+                .chain(self.orphans.iter().map(|orphan| orphan.remote_id.as_str()))
+                .filter_map(|id| id.parse::<i64>().ok())
+                .max()
+                .unwrap_or(0);
+            let id = (highest + 1).max(now_ms());
+            self.all[at].remote = Some(Remote {
+                id: id.to_string(),
+                color: color_index(self.all[at].color),
+                kind: Some(CUSTOM),
+                order: i32::try_from(at).ok(),
+                predefined: None,
+            });
+        }
+        self.all[at].remote.clone()
+    }
+
+    /// The label called `name` as the phone keeps it, once it has an
+    /// id there.
+    pub(crate) fn phone_label(&self, name: &str) -> Option<PhoneLabel> {
+        let label = self.get(name)?;
+        let remote = label.remote.as_ref()?;
+        Some(PhoneLabel {
+            id: remote.id.clone(),
+            name: label.name.clone(),
+            color: remote.color,
+            kind: remote.kind,
+            order: remote.order,
+            predefined: remote.predefined,
+        })
+    }
+
+    fn set_assign(&mut self, chat: &ChatId, name: &str, on: bool, updated_ms: i64) {
+        self.assigned
+            .entry(chat.clone())
+            .or_default()
+            .insert(name.to_owned(), Assign { on, updated_ms });
+    }
+}
+
+/// Now, in Unix milliseconds, for stamping a local change.
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 /// The palette key `color` names, or the first color for anything else.
@@ -187,6 +425,55 @@ fn color_key(color: &str) -> &'static str {
         .iter()
         .find(|(key, _)| *key == color)
         .map_or(LABEL_COLORS[0].0, |(key, _)| key)
+}
+
+/// WhatsApp's color index for a palette key. WhatsApp's palette is
+/// wider than natizap's eight; the index is the key's place here,
+/// and a phone color is shown as the key in the same place, cycling.
+/// The exact index is kept on the label, so this only decides how a
+/// phone color looks here and what a color picked here sends.
+fn color_index(color: &str) -> i32 {
+    LABEL_COLORS
+        .iter()
+        .position(|(key, _)| *key == color)
+        .and_then(|at| i32::try_from(at).ok())
+        .unwrap_or(0)
+}
+
+/// The palette key a WhatsApp color index is shown as.
+pub(crate) fn bucket(color: i32) -> &'static str {
+    let count = i32::try_from(LABEL_COLORS.len()).unwrap_or(1);
+    let at = usize::try_from(color.rem_euclid(count)).unwrap_or(0);
+    LABEL_COLORS[at].0
+}
+
+/// A number kept in the file, or 0 for `-` and anything unreadable.
+fn number(text: Option<&&str>) -> i64 {
+    text.and_then(|text| text.parse().ok()).unwrap_or(0)
+}
+
+/// An optional number as the file keeps it.
+fn shown(number: Option<i32>) -> String {
+    number.map_or_else(|| "-".to_owned(), |number| number.to_string())
+}
+
+/// The phone side kept after a label line's name and color, when the
+/// line carries one (five fields and a stamp; older lines have none).
+fn remote_of(rest: &[&str]) -> Option<Remote> {
+    let [id, color, kind, order, predefined, ..] = rest else {
+        return None;
+    };
+    if *id == "-" || id.is_empty() {
+        return None;
+    }
+    let optional = |text: &str| text.parse::<i32>().ok();
+    Some(Remote {
+        id: (*id).to_owned(),
+        color: color.parse().unwrap_or(0),
+        kind: optional(kind),
+        order: optional(order),
+        predefined: optional(predefined),
+    })
 }
 
 #[cfg(test)]
@@ -227,5 +514,149 @@ mod tests {
         // And putting it on files it under the id.
         assert!(labels.toggle(std::slice::from_ref(&old), &id, "VIP"));
         assert!(labels.carries(std::slice::from_ref(&id), "VIP"));
+    }
+
+    #[test]
+    fn a_phone_label_and_its_members_arrive_in_any_order() {
+        let mut labels = Labels::default();
+        // The association first: kept aside, not lost.
+        assert!(matches!(
+            labels.apply_phone_assign("7", &chat("1@s.whatsapp.net"), true, 100),
+            PhoneAssign::Applied
+        ));
+        assert!(matches!(
+            labels.apply_phone_edit(
+                "7",
+                Some("Work"),
+                Some(9),
+                Some(CUSTOM),
+                Some(0),
+                None,
+                false,
+                90
+            ),
+            PhoneEdit::Applied
+        ));
+        let label = labels.get("Work").expect("the phone label");
+        assert_eq!(label.remote.as_ref().map(|r| r.id.as_str()), Some("7"));
+        assert_eq!(label.remote.as_ref().map(|r| r.color), Some(9));
+        // Color 9 shows as the second palette color, and is kept exact.
+        assert_eq!(label.color, LABEL_COLORS[1].0);
+        assert!(labels.carries(&[chat("1@s.whatsapp.net")], "Work"));
+        // A built-in list is left alone.
+        assert!(matches!(
+            labels.apply_phone_edit(
+                "8",
+                Some("Unread"),
+                Some(0),
+                Some(1),
+                None,
+                None,
+                false,
+                100
+            ),
+            PhoneEdit::Ignored
+        ));
+        assert!(labels.get("Unread").is_none());
+    }
+
+    #[test]
+    fn the_newer_stamp_wins_both_ways() {
+        let mut labels = Labels::default();
+        assert!(labels.add("VIP", LABEL_COLORS[0].0));
+        labels.all[0].updated_ms = 200;
+        // Same name from the phone, older: adopted, local sent back.
+        assert!(matches!(
+            labels.apply_phone_edit(
+                "7",
+                Some("VIP"),
+                Some(1),
+                Some(CUSTOM),
+                None,
+                None,
+                false,
+                100
+            ),
+            PhoneEdit::Repush(_)
+        ));
+        assert_eq!(labels.synced_count(), 1);
+        // An older replayed rename does not undo the local name.
+        labels.all[0].name = "Family".to_owned();
+        assert!(matches!(
+            labels.apply_phone_edit(
+                "7",
+                Some("VIP"),
+                Some(1),
+                Some(CUSTOM),
+                None,
+                None,
+                false,
+                150
+            ),
+            PhoneEdit::Repush(_)
+        ));
+        assert!(labels.get("Family").is_some());
+        // A newer phone rename wins.
+        assert!(matches!(
+            labels.apply_phone_edit(
+                "7",
+                Some("Kin"),
+                Some(2),
+                Some(CUSTOM),
+                None,
+                None,
+                false,
+                300
+            ),
+            PhoneEdit::Applied
+        ));
+        assert!(labels.get("Kin").is_some());
+        // A newer phone deletion wins, and an older replay of the
+        // definition asks for the deletion to be sent again.
+        assert!(matches!(
+            labels.apply_phone_edit("7", None, None, Some(CUSTOM), None, None, true, 400),
+            PhoneEdit::Applied
+        ));
+        assert!(labels.all.is_empty());
+        assert!(matches!(
+            labels.apply_phone_edit(
+                "7",
+                Some("Kin"),
+                Some(2),
+                Some(CUSTOM),
+                None,
+                None,
+                false,
+                300
+            ),
+            PhoneEdit::RepushDelete(_)
+        ));
+    }
+
+    #[test]
+    fn an_unassignment_tombstone_beats_an_older_replay() {
+        let mut labels = Labels::default();
+        assert!(matches!(
+            labels.apply_phone_edit(
+                "7",
+                Some("Work"),
+                Some(0),
+                Some(CUSTOM),
+                None,
+                None,
+                false,
+                100
+            ),
+            PhoneEdit::Applied
+        ));
+        let who = chat("1@s.whatsapp.net");
+        labels.apply_phone_assign("7", &who, true, 100);
+        labels.apply_phone_assign("7", &who, false, 200);
+        // The replayed older "on" is answered with the local "off".
+        assert!(matches!(
+            labels.apply_phone_assign("7", &who, true, 100),
+            PhoneAssign::Repush { on: false, .. }
+        ));
+        assert!(!labels.carries(std::slice::from_ref(&who), "Work"));
     }
 }

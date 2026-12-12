@@ -6,10 +6,12 @@ use gpui::{Context, Window, px};
 use natizap_accounts::AccountSettings;
 use natizap_backup::BackupSettings;
 use natizap_calls::CallSettings;
+use natizap_channels::ChannelSettings;
+use natizap_chats::LabelSettings;
 use natizap_contacts::{OwnProfile, OwnProfileClosed};
 use natizap_lock::LockSettings;
 use natizap_mcp::AgentSettings;
-use natizap_messages::{ChatSettings, DownloadSettings};
+use natizap_messages::{ChatSettings, DownloadSettings, StorageSettings};
 use natizap_notifications::FocusSettings;
 use natizap_notifications::NotificationSettings;
 use natizap_themes::ThemeSettings;
@@ -133,6 +135,8 @@ impl Root {
         let (lock, focus) = (self.shared.lock.clone(), self.shared.focus.clone());
         let keep_running = self.shared.keep_running.clone();
         let archived_hold = self.shared.archived_hold.clone();
+        let chats = self.chats.clone();
+        let channels = self.channels.clone();
         let (notifier, messages, themes, desk, mcp, backups) = (
             self.notifier.clone(),
             self.messages.clone(),
@@ -141,6 +145,17 @@ impl Root {
             self.shared.mcp.clone(),
             self.shared.backups.clone(),
         );
+        let (titles, locked) = {
+            let chats = self.chats.read(cx);
+            (
+                chats
+                    .titles()
+                    .into_iter()
+                    .map(|(chat, title)| (chat, title.to_string()))
+                    .collect(),
+                chats.locked_addresses(),
+            )
+        };
         let pages = vec![
             SettingsPage::new(
                 Icon::Palette,
@@ -158,9 +173,24 @@ impl Root {
                 cx.new(|cx| ChatSettings::new(messages.clone(), archived_hold, cx)),
             ),
             SettingsPage::new(
+                Icon::Star,
+                "Labels",
+                cx.new(|cx| LabelSettings::new(chats, cx)),
+            ),
+            SettingsPage::new(
                 Icon::Download,
                 "Downloads",
-                cx.new(|cx| DownloadSettings::new(messages, cx)),
+                cx.new(|cx| DownloadSettings::new(messages.clone(), cx)),
+            ),
+            SettingsPage::new(
+                Icon::Archive,
+                "Storage",
+                cx.new(|cx| StorageSettings::new(messages, titles, locked, cx)),
+            ),
+            SettingsPage::new(
+                Icon::Channel,
+                "Channels",
+                cx.new(|cx| ChannelSettings::new(channels, cx)),
             ),
             SettingsPage::new(
                 Icon::Call,

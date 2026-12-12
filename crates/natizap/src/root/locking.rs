@@ -5,7 +5,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Window, div};
 use natizap_chats::{ChatListView, LockPasswordRequested, LockedChatsRequested};
-use natizap_lock::{AppLock, Guarding, LockNow, LockScreen, UnlockDismissed, Unlocked};
+use natizap_lock::{AppLock, Guarding, LockNow, LockScreen, ToggleBlur, UnlockDismissed, Unlocked};
 
 use super::Root;
 
@@ -138,5 +138,16 @@ impl Root {
     /// Locks natizap now, from its shortcut.
     pub(super) fn lock_now(&mut self, _: &LockNow, _: &mut Window, cx: &mut Context<Self>) {
         self.shared.lock.update(cx, AppLock::lock);
+    }
+
+    /// Ctrl+Shift+H: blurs everything at once, or shows it again. In a
+    /// call the same keys hang up, as they always have, so the call
+    /// wins while one is under way.
+    pub(super) fn toggle_blur(&mut self, _: &ToggleBlur, _: &mut Window, cx: &mut Context<Self>) {
+        if self.desk.read(cx).call(cx).is_some() {
+            self.desk.update(cx, |desk, cx| desk.hang_up(cx));
+        } else {
+            self.shared.lock.update(cx, AppLock::toggle_panic_blur);
+        }
     }
 }

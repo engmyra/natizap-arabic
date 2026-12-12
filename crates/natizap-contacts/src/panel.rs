@@ -54,7 +54,7 @@ pub struct ProfilePanel {
     pub(crate) title: SharedString,
     verified: bool,
     /// The chat is this account's own.
-    own: bool,
+    pub(crate) own: bool,
     pub(crate) picture: Option<Arc<Image>>,
     /// A business's banner.
     cover: Option<Arc<Image>>,
@@ -79,6 +79,10 @@ pub struct ProfilePanel {
     pub(crate) code: Option<CodeShown>,
     /// The events on the calendar with them.
     pub(crate) upcoming: Vec<crate::Upcoming>,
+    /// Notes and follow-ups kept about this contact, on this computer.
+    pub(crate) crm: crate::crm::CrmState,
+    /// Group tools state, for a group's profile.
+    pub(crate) tools: crate::group_tools::ToolsState,
 }
 
 impl EventEmitter<ProfileClosed> for ProfilePanel {}
@@ -152,6 +156,8 @@ impl ProfilePanel {
             timer_menu: None,
             upcoming: Vec::new(),
             admin: crate::group_admin::Admin::default(),
+            crm: crate::crm::CrmState::default(),
+            tools: crate::group_tools::ToolsState::default(),
         };
         if panel.chat.is_group() {
             panel.reload_group(cx);
@@ -239,8 +245,10 @@ impl Render for ProfilePanel {
                                     .child(div().w_full().pt_4().pb_2().child(separator(theme)))
                             }))
                             .child(self.sections(cx))
+                            .children(self.crm_section(cx))
                             .children(self.group_admin(cx))
-                            .children(self.group.clone().map(|group| self.members(&group, cx))),
+                            .children(self.group.clone().map(|group| self.members(&group, cx)))
+                            .children(self.group_tools(cx)),
                     ),
             )
             .when(self.enlarged, |panel| {
@@ -271,6 +279,7 @@ impl Render for ProfilePanel {
             })
             .children(self.code_dialog(window, cx))
             .children(self.group_overlays(cx))
+            .children(self.bulk_overlay(cx))
     }
 }
 

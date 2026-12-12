@@ -23,13 +23,13 @@ pub const PT_BR: Catalog = &[
     ("Soft", "Suave"),
     ("Sounds for other chats", "Sons de outras conversas"),
     (
-        "While natizap is in use, chime for chats other than the one open.",
-        "Enquanto o natizap estiver em uso, tocar para conversas além da que está aberta.",
+        "While YAYAChats is in use, chime for chats other than the one open.",
+        "Enquanto o YAYAChats estiver em uso, tocar para conversas além da que está aberta.",
     ),
     ("System notifications", "Notificações do sistema"),
     (
-        "While natizap is in the background, show new messages in the system's notifications.",
-        "Enquanto o natizap estiver em segundo plano, mostrar as novas mensagens nas notificações do sistema.",
+        "While YAYAChats is in the background, show new messages in the system's notifications.",
+        "Enquanto o YAYAChats estiver em segundo plano, mostrar as novas mensagens nas notificações do sistema.",
     ),
     ("Show message preview", "Mostrar prévia da mensagem"),
     (

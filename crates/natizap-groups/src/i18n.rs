@@ -30,8 +30,8 @@ pub const PT_BR: Catalog = &[
         "Não foi possível criar o grupo: {error}",
     ),
     (
-        "That file is not a photo natizap can read",
-        "Esse arquivo não é uma foto que o natizap consiga ler",
+        "That file is not a photo YAYAChats can read",
+        "Esse arquivo não é uma foto que o YAYAChats consiga ler",
     ),
 ];
 

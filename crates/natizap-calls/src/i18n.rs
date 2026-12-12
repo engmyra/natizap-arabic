@@ -151,9 +151,9 @@ pub const PT_BR: Catalog = &[
         "Mostrar legendas neste computador?",
     ),
     (
-        "natizap downloads a {size} MB speech model once. What the other end says is \
+        "YAYAChats downloads a {size} MB speech model once. What the other end says is \
          then written down here: their voice never leaves your computer.",
-        "O natizap baixa uma vez um modelo de fala de {size} MB. O que a outra pessoa \
+        "O YAYAChats baixa uma vez um modelo de fala de {size} MB. O que a outra pessoa \
          diz passa a ser escrito aqui: a voz dela nunca sai do seu computador.",
     ),
     ("Download and show captions", "Baixar e mostrar legendas"),
@@ -162,9 +162,9 @@ pub const PT_BR: Catalog = &[
         "Traduzir as legendas neste computador?",
     ),
     (
-        "natizap downloads {size} MB of translation models once. Captions are then \
+        "YAYAChats downloads {size} MB of translation models once. Captions are then \
          translated here: they never leave your computer.",
-        "O natizap baixa uma vez {size} MB de modelos de tradução. As legendas passam a \
+        "O YAYAChats baixa uma vez {size} MB de modelos de tradução. As legendas passam a \
          ser traduzidas aqui: elas nunca saem do seu computador.",
     ),
     ("Download and translate", "Baixar e traduzir"),

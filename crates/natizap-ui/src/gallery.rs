@@ -124,9 +124,21 @@ impl Render for Gallery {
                 "Menu",
                 Menu::new()
                     .action(Icon::Reply, "Reply", |_, _| {})
-                    .action(Icon::Copy, "Copy", |_, _| {})
+                    .submenu(
+                        Icon::Download,
+                        "Download files automatically",
+                        true,
+                        |_, _| {},
+                    )
                     .separator()
-                    .danger(Icon::Trash, "Delete", |_, _| {}),
+                    .danger(Icon::Trash, "Delete", |_, _| {})
+                    .flyout(
+                        Menu::new()
+                            .action(Icon::Download, "✓ Default", |_, _| {})
+                            .action(Icon::Download, "Always", |_, _| {})
+                            .action(Icon::Download, "Never", |_, _| {}),
+                        false,
+                    ),
                 theme,
             ))
             .child(section("Dialogs", Self::dialog_buttons(cx), theme))

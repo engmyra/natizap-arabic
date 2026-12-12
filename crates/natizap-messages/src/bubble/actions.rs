@@ -117,6 +117,11 @@ pub(super) fn quick_reactions(
 
 pub(super) fn reaction_chips(bubble: &Bubble, theme: Theme) -> Div {
     div()
+        .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+            if event.click_count >= 2 {
+                cx.stop_propagation();
+            }
+        })
         .flex()
         .gap_1()
         .children(bubble.reactions.iter().map(|chip| {

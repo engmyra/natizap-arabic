@@ -9,17 +9,20 @@ pub const PT_BR: Catalog = &[
     // The settings page.
     ("No agent connected", "Nenhum agente conectado"),
     ("Connected now: {agents}", "Conectados agora: {agents}"),
-    ("Add natizap to an agent", "Adicionar o natizap a um agente"),
     (
-        "Agents reach the natizap running here, so keep it open, or in the tray, while they work.",
-        "Os agentes acessam o natizap aberto aqui; por isso, mantenha-o aberto, ou na bandeja, \
+        "Add YAYAChats to an agent",
+        "Adicionar o YAYAChats a um agente",
+    ),
+    (
+        "Agents reach the YAYAChats running here, so keep it open, or in the tray, while they work.",
+        "Os agentes acessam o YAYAChats aberto aqui; por isso, mantenha-o aberto, ou na bandeja, \
          enquanto eles trabalham.",
     ),
     ("Copied", "Copiado"),
     ("Copy", "Copiar"),
     (
-        "Let AI agents use natizap",
-        "Permitir que agentes de IA usem o natizap",
+        "Let AI agents use YAYAChats",
+        "Permitir que agentes de IA usem o YAYAChats",
     ),
     (
         "Agents such as Claude Code or Codex can list your chats and contacts and read and search \

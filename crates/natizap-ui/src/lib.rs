@@ -11,6 +11,7 @@
 mod app_icon;
 mod assets;
 mod avatar;
+mod blur;
 mod call_length;
 mod components;
 mod copied_files;
@@ -34,6 +35,7 @@ pub mod theme;
 pub use app_icon::app_icon;
 pub use assets::{Assets, Icon, PICTURE_FONTS, load_fonts};
 pub use avatar::{avatar, name_color, name_tint, status_ring};
+pub use blur::{BlurMode, blur_bar, blur_disc};
 pub use call_length::call_length;
 pub use components::alert::{Alert, AlertTone};
 pub use components::alert_dialog::AlertDialog;

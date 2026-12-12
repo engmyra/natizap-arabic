@@ -102,6 +102,12 @@ pub(crate) fn render_buttons(
             .when(acts, |row| {
                 row.cursor_pointer()
                     .hover(|row| row.bg(theme.hover))
+                    .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+                        // A control's own double click is not the row's reply.
+                        if event.click_count >= 2 {
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_click(move |_, _, cx| match &action {
                         ButtonAction::Url(url) => {
                             tracing::debug!(url, "opening a button's link");
@@ -192,6 +198,12 @@ fn contact(
                     .text_color(rgb(theme.link))
                     .cursor_pointer()
                     .hover(Styled::underline)
+                    .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+                        // A control's own double click is not the row's reply.
+                        if event.click_count >= 2 {
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_click(move |_, _, cx| {
                         let phone = phone.clone();
                         let _ = view.update(cx, |_, cx| cx.emit(ChatRequested { phone }));

@@ -231,6 +231,8 @@ icons! {
     Translate => "translate.svg",
     /// Sound: marks voice notes.
     Waveform => "waveform.svg",
+    /// A sticker with a sound, and playing it.
+    Volume => "volume.svg",
 }
 
 /// Serves the bundled icons; register with `Application::with_assets`.

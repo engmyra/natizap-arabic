@@ -2,13 +2,15 @@
 //! from `channels.db` at once and fetched again from WhatsApp, which does
 //! not push channel posts the way it pushes chat messages.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gpui::{AppContext as _, Context, Entity, Task};
 use natizap_protocol::whatsapp_rust::prelude::EventKind;
 use natizap_protocol::{Channel, ChatId, Protocol, channel_invite};
 
+use crate::media::{AutoRule, Downloads};
 use crate::store::{Post, Store};
 
 /// How many posts one fetch asks for.
@@ -25,13 +27,25 @@ pub(crate) enum FollowError {
 
 /// The channels followed, and the one open with its posts.
 pub struct ChannelBook {
-    protocol: Entity<Protocol>,
+    pub(crate) protocol: Entity<Protocol>,
+    /// The account's folder: `channels.db`, the media folder and the
+    /// chat settings holding the chosen download folder live in it.
+    pub(crate) dir: PathBuf,
+    /// The open channel's downloaded attachments.
+    pub(crate) downloads: Downloads,
+    /// This account's phone address, once known, for its download folder.
+    pub(crate) me_phone: Option<String>,
+    /// Download every channel's media on sight. Off unless the user
+    /// turned it on in the settings; a press always downloads.
+    pub(crate) auto_global: bool,
+    /// Per-channel rules over the account setting.
+    pub(crate) auto_rules: HashMap<ChatId, AutoRule>,
     /// `None` only when not even an in-memory store opens.
-    store: Option<Arc<Mutex<Store>>>,
+    pub(crate) store: Option<Arc<Mutex<Store>>>,
     channels: Vec<Channel>,
-    open: Option<ChatId>,
+    pub(crate) open: Option<ChatId>,
     /// The open channel's posts, newest first.
-    posts: Vec<Post>,
+    pub(crate) posts: Vec<Post>,
     /// Fetching the open channel's posts.
     fetching: bool,
     /// Every earlier post of the open channel is here.
@@ -49,10 +63,10 @@ impl std::fmt::Debug for ChannelBook {
 }
 
 impl ChannelBook {
-    /// Follows the account's channels through `protocol`, keeping them in
-    /// the store at `path`.
-    pub fn new(protocol: Entity<Protocol>, path: &Path, cx: &mut Context<Self>) -> Self {
-        let store = Store::open(path).or_else(|error| {
+    /// Follows the account's channels through `protocol`, keeping them
+    /// in `channels.db` in the account's folder `dir`.
+    pub fn new(protocol: Entity<Protocol>, dir: &Path, cx: &mut Context<Self>) -> Self {
+        let store = Store::open(&dir.join("channels.db")).or_else(|error| {
             tracing::error!(%error, "could not open the channels; keeping them in memory");
             Store::in_memory()
         });
@@ -63,6 +77,14 @@ impl ChannelBook {
         let channels = lock(store.as_ref())
             .and_then(|store| store.channels().ok())
             .unwrap_or_default();
+        let auto_rules = lock(store.as_ref())
+            .and_then(|store| store.auto_rules().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, key)| (id, AutoRule::of(&key)))
+            .collect();
+        let auto_global = std::fs::read_to_string(dir.join("channels.conf"))
+            .is_ok_and(|text| text.lines().any(|line| line.trim() == "autodownload=on"));
         // Each connection may bring channels followed on the phone meanwhile.
         let connected = protocol.read(cx).subscribe(&[EventKind::Connected]);
         let follow = cx.spawn(async move |this, cx| {
@@ -74,6 +96,11 @@ impl ChannelBook {
         });
         Self {
             protocol,
+            dir: dir.to_owned(),
+            downloads: Downloads::default(),
+            me_phone: None,
+            auto_global,
+            auto_rules,
             store,
             channels,
             open: None,
@@ -99,6 +126,13 @@ impl ChannelBook {
 
     pub(crate) fn posts(&self) -> &[Post] {
         &self.posts
+    }
+
+    /// Learns this account's phone number from the connection.
+    pub(crate) fn refresh_me(&mut self, cx: &gpui::App) {
+        if let Some(me) = self.protocol.read(cx).me() {
+            self.me_phone = Some(me.phone.as_str().to_owned());
+        }
     }
 
     pub(crate) fn fetching(&self) -> bool {
@@ -147,6 +181,9 @@ impl ChannelBook {
             .and_then(|store| store.posts(&channel).ok())
             .unwrap_or_default();
         self.open = Some(channel);
+        self.downloads = Downloads::default();
+        self.refresh_me(cx);
+        self.note_files();
         self.reached_start = false;
         cx.notify();
         self.fetch(None, cx);
@@ -199,6 +236,11 @@ impl ChannelBook {
                         book.reached_start = true;
                     }
                     merge(&mut book.posts, posts);
+                    book.refresh_me(cx);
+                    book.note_files();
+                    if before.is_none() {
+                        book.download_on_sight(cx);
+                    }
                 }
                 cx.notify();
             });
@@ -206,27 +248,54 @@ impl ChannelBook {
         .detach();
     }
 
-    /// Reacts to the open channel's post `server_id` with `emoji`, counting
-    /// it at once.
+    /// Reacts to the open channel's post `server_id` with `emoji`,
+    /// counting it at once. Choosing the reaction already chosen takes
+    /// it back; choosing another moves it.
     pub(crate) fn react(&mut self, server_id: u64, emoji: &str, cx: &mut Context<Self>) {
         let Some(channel) = self.open.clone() else {
             return;
         };
+        let mut send = emoji.to_owned();
         if let Some(post) = self
             .posts
             .iter_mut()
             .find(|post| post.server_id == server_id)
         {
-            match post.reactions.iter_mut().find(|(shown, _)| shown == emoji) {
-                Some((_, count)) => *count += 1,
-                None => post.reactions.push((emoji.to_owned(), 1)),
+            let count = |post: &mut Post, emoji: &str, by: i64| {
+                match post.reactions.iter_mut().find(|(shown, _)| shown == emoji) {
+                    Some((_, count)) => {
+                        *count = count.saturating_add_signed(by);
+                    }
+                    None if by > 0 => post.reactions.push((emoji.to_owned(), 1)),
+                    None => {}
+                }
+                post.reactions.retain(|(_, count)| *count > 0);
+                post.reactions
+                    .sort_by_key(|reaction| std::cmp::Reverse(reaction.1));
+            };
+            if post.own_reaction.as_deref() == Some(emoji) {
+                count(post, emoji, -1);
+                post.own_reaction = None;
+                send = String::new();
+            } else {
+                if let Some(old) = post.own_reaction.take() {
+                    count(post, &old, -1);
+                }
+                count(post, emoji, 1);
+                post.own_reaction = Some(emoji.to_owned());
+            }
+            let own = post.own_reaction.clone();
+            if let Some(mut store) = lock(self.store.as_ref())
+                && let Err(error) = store.set_own_reaction(&channel, server_id, own.as_deref())
+            {
+                tracing::error!(%error, "could not keep the account's reaction");
             }
             cx.notify();
         }
-        let reacting =
-            self.protocol
-                .read(cx)
-                .react_to_post(&channel, server_id, emoji.to_owned(), cx);
+        let reacting = self
+            .protocol
+            .read(cx)
+            .react_to_post(&channel, server_id, send, cx);
         cx.background_spawn(async move {
             if let Err(error) = reacting.await {
                 tracing::warn!(%error, "could not react to a channel's post");
@@ -306,7 +375,12 @@ fn merge(posts: &mut Vec<Post>, fetched: Vec<Post>) {
             .iter_mut()
             .find(|shown| shown.server_id == post.server_id)
         {
-            Some(shown) => *shown = post,
+            Some(shown) => {
+                // WhatsApp sends only the totals; ours is remembered.
+                let own = shown.own_reaction.take();
+                *shown = post;
+                shown.own_reaction = own;
+            }
             None => posts.push(post),
         }
     }
@@ -314,7 +388,7 @@ fn merge(posts: &mut Vec<Post>, fetched: Vec<Post>) {
 }
 
 /// The store, unless a panic while it was held left it unusable.
-fn lock(store: Option<&Arc<Mutex<Store>>>) -> Option<std::sync::MutexGuard<'_, Store>> {
+pub(crate) fn lock(store: Option<&Arc<Mutex<Store>>>) -> Option<std::sync::MutexGuard<'_, Store>> {
     store?
         .lock()
         .map_err(|_| tracing::error!("the channel store was left unusable"))
@@ -331,8 +405,9 @@ mod tests {
             sent_at: 0,
             kind: None,
             text: Some(text.into()),
-            thumbnail: None,
+            media: None,
             reactions: Vec::new(),
+            own_reaction: None,
             edited: false,
         }
     }

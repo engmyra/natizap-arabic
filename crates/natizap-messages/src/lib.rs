@@ -42,6 +42,8 @@ mod search_view;
 mod selection;
 mod send_preview;
 mod settings_view;
+mod storage;
+mod storage_view;
 mod store;
 mod summary;
 mod sync;
@@ -66,6 +68,7 @@ pub use log::{
 pub use overview::{ChatOverview, MediaTile, TileImage};
 pub use search_view::{MessageSearch, SearchHitOpened};
 pub use settings_view::ChatSettings;
+pub use storage_view::StorageSettings;
 pub use view::{
     CallRequested, ChatClosed, ChatRequested, ContactsRequested, ConversationView, DraftsChanged,
     DraggedPane, MaximizeToggled, MuteRequested, PlanDismissed, PlanOffer, PlanTaken,

@@ -66,6 +66,21 @@ impl Fetch {
         dir.join(name)
     }
 
+    /// Where a sticker's sound goes inside `dir`, beside the sticker
+    /// itself, when the sticker has a sound.
+    pub(crate) fn sound_path_in(&self, dir: &Path) -> Option<PathBuf> {
+        let sound = self.media.sound.as_deref()?;
+        let id: String = self
+            .message_id
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        Some(dir.join(format!(
+            "{id}-sound.{}",
+            extension(sound.mime.as_deref(), ContentKind::Audio)
+        )))
+    }
+
     /// The name a save dialog offers for the file: a document's own name,
     /// else what it is and the message it came in, so two saves of
     /// different photos never clash.

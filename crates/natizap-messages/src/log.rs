@@ -54,6 +54,7 @@ pub(crate) use translate::Translation;
 mod scheduled;
 use scheduled::Schedule;
 mod sending;
+mod storage;
 mod summing;
 mod typing;
 mod uploads;
@@ -480,6 +481,14 @@ impl MessageLog {
     pub fn overview(&self, addresses: Vec<ChatId>, cx: &App) -> Task<ChatOverview> {
         let path = self.store_path.clone();
         cx.background_spawn(async move { overview::read(&path, &addresses) })
+    }
+
+    /// When each sender in the chat filed under `addresses` last
+    /// wrote, from the history on this computer only, read off the UI
+    /// thread: a group's inactive members are read from this.
+    pub fn last_active(&self, addresses: Vec<ChatId>, cx: &App) -> Task<HashMap<ChatId, i64>> {
+        let path = self.store_path.clone();
+        cx.background_spawn(async move { overview::read_last_active(&path, &addresses) })
     }
 
     /// Everything `addresses`' chat shared: media, docs and links. Read off

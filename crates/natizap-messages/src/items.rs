@@ -119,6 +119,9 @@ pub(crate) struct MediaView {
     pub(crate) file: Option<PathBuf>,
     /// A still of a downloaded video.
     pub(crate) poster: Option<PathBuf>,
+    /// A sticker's sound file, beside the sticker once both downloaded;
+    /// named even before it is there, so a click knows to fetch it.
+    pub(crate) sound_file: Option<PathBuf>,
     /// The inline preview, shown until the file is downloaded.
     pub(crate) preview: Option<Arc<Image>>,
     /// Display size in pixels, for photos, videos and stickers.
@@ -417,9 +420,16 @@ fn attachment_view(message: &Message) -> Option<MediaView> {
         .clone()
         .filter(|_| !shown_instead)
         .map(|bytes| preview(message.kind, bytes));
+    // The sound sits beside the sticker file; without that file its
+    // folder is not known here and the download names it instead.
+    let sound_file = file
+        .as_deref()
+        .and_then(Path::parent)
+        .and_then(|dir| fetch.sound_path_in(dir));
     Some(MediaView {
         file,
         poster,
+        sound_file,
         preview,
         size,
         name: media.file_name.clone().map(Into::into),

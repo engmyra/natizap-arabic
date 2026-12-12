@@ -5340,6 +5340,7 @@ name = "natizap-channels"
 version = "0.10.1"
 dependencies = [
  "chrono",
+ "dirs",
  "gpui",
  "natizap-protocol",
  "natizap-ui",
@@ -5353,6 +5354,7 @@ version = "0.10.1"
 dependencies = [
  "async-channel",
  "chrono",
+ "dirs",
  "gpui",
  "natizap-profiles",
  "natizap-protocol",
@@ -5366,6 +5368,7 @@ name = "natizap-contacts"
 version = "0.10.1"
 dependencies = [
  "chrono",
+ "dirs",
  "gpui",
  "natizap-profiles",
  "natizap-protocol",
@@ -5455,6 +5458,7 @@ dependencies = [
  "natizap-ui",
  "resvg",
  "rusqlite",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tracing",
  "ureq",

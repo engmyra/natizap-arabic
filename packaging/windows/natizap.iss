@@ -17,21 +17,21 @@
 
 [Setup]
 AppId={{6D355D5E-27AB-423B-8C70-B3642DABEAA1}
-AppName=natizap
+AppName=YAYAChats
 AppVersion={#Version}
-AppPublisher=natizap
+AppPublisher=YAYAChats
 AppPublisherURL=https://github.com/Murilinho145SG/natizap
 AppSupportURL=https://github.com/Murilinho145SG/natizap/issues
 AppUpdatesURL=https://github.com/Murilinho145SG/natizap/releases
 DefaultDirName={localappdata}\Programs\natizap
-DefaultGroupName=natizap
+DefaultGroupName=YAYAChats
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed={#Allowed}
 ArchitecturesInstallIn64BitMode={#Allowed}
 LicenseFile=..\..\LICENSE
 OutputDir=..\..\dist
-OutputBaseFilename=natizap-{#Version}-{#Arch}-setup
+OutputBaseFilename=YAYAChats-{#Version}-{#Arch}-setup
 SetupIconFile=natizap.ico
 UninstallDisplayIcon={app}\natizap.ico
 Compression=lzma2
@@ -47,12 +47,12 @@ Source: "natizap.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Icons]
-Name: "{autoprograms}\natizap"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"; AppUserModelID: "natizap"
-Name: "{autodesktop}\natizap"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"; AppUserModelID: "natizap"; Tasks: desktopicon
+Name: "{autoprograms}\YAYAChats"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"; AppUserModelID: "natizap"
+Name: "{autodesktop}\YAYAChats"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"; AppUserModelID: "natizap"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Run]
 ; Without `skipifsilent`, so an update installed silently opens natizap again.
-Filename: "{app}\natizap.exe"; Description: "{cm:LaunchProgram,natizap}"; Flags: nowait postinstall
+Filename: "{app}\natizap.exe"; Description: "{cm:LaunchProgram,YAYAChats}"; Flags: nowait postinstall

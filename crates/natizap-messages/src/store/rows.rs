@@ -27,6 +27,7 @@ fn media_from_row(row: &Row<'_>) -> rusqlite::Result<Option<Media>> {
         gif: row.get::<_, Option<bool>>("media_gif")?.unwrap_or(false),
         round: row.get::<_, Option<bool>>("media_round")?.unwrap_or(false),
         hd_thumbnail: hd_thumbnail_from_row(row)?,
+        sound: sound_from_row(row)?,
         direct_path,
         media_key: row
             .get::<_, Option<Vec<u8>>>("media_key")?
@@ -38,6 +39,31 @@ fn media_from_row(row: &Row<'_>) -> rusqlite::Result<Option<Media>> {
             .get::<_, Option<Vec<u8>>>("media_enc_sha256")?
             .unwrap_or_default(),
     }))
+}
+
+/// A sticker's sound as the row keeps it, when the sticker has one.
+fn sound_from_row(row: &Row<'_>) -> rusqlite::Result<Option<Box<Media>>> {
+    let Some(direct_path) = row.get::<_, Option<String>>("sound_direct_path")? else {
+        return Ok(None);
+    };
+    Ok(Some(Box::new(Media {
+        mime: row.get("sound_mime")?,
+        size: row
+            .get::<_, Option<i64>>("sound_size")?
+            .and_then(|size| u64::try_from(size).ok()),
+        seconds: row.get("sound_seconds")?,
+        direct_path,
+        media_key: row
+            .get::<_, Option<Vec<u8>>>("sound_key")?
+            .unwrap_or_default(),
+        file_sha256: row
+            .get::<_, Option<Vec<u8>>>("sound_sha256")?
+            .unwrap_or_default(),
+        file_enc_sha256: row
+            .get::<_, Option<Vec<u8>>>("sound_enc_sha256")?
+            .unwrap_or_default(),
+        ..Media::default()
+    })))
 }
 
 fn hd_thumbnail_from_row(row: &Row<'_>) -> rusqlite::Result<Option<HdThumbnail>> {

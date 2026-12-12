@@ -7,8 +7,10 @@
 //! [`OwnProfile`] shows yours and changes your name, about and picture.
 
 mod business_view;
+mod crm;
 mod encryption;
 mod group_admin;
+mod group_tools;
 mod hours;
 mod i18n;
 mod members;
@@ -17,6 +19,7 @@ mod panel;
 mod sections;
 mod upcoming;
 
+pub use crm::{ContactNotes, ContactNotesChanged, ContactNotesExportRequested, ContactTag};
 pub use group_admin::MembersAddRequested;
 pub use i18n::PT_BR;
 pub use members::PersonOpened;

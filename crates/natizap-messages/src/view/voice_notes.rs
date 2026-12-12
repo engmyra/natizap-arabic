@@ -29,6 +29,21 @@ impl ConversationView {
         self.keep_ticking(cx);
     }
 
+    /// Plays or pauses a sticker's sound in its bubble, downloading the
+    /// sticker and its sound first if either is missing. A click is the
+    /// only thing that starts it: stickers never sound on sight.
+    pub(crate) fn toggle_sticker_sound(&mut self, media: &MediaView, cx: &mut Context<Self>) {
+        let id = SharedString::from(media.fetch.message_id.clone());
+        // One sound at a time: a video note playing stops.
+        self.stop_note(cx);
+        if self.voices.toggle_sticker(&id, media.sound_file.as_deref()) {
+            let fetch = media.fetch.clone();
+            self.log
+                .update(cx, |log, cx| log.open_sticker_sound(fetch, cx));
+        }
+        self.keep_ticking(cx);
+    }
+
     /// Plays the voice note right after `ended` in the chat, with a blip
     /// between them, as the phone does; nothing when the next message is
     /// not a voice note.

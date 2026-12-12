@@ -2,6 +2,8 @@
 //! attachments go too and how far back, then a folder is picked and
 //! the export written there.
 
+use std::collections::HashSet;
+
 use chrono::{Duration, Local};
 use gpui::prelude::*;
 use gpui::{Context, Entity, PathPromptOptions, Window, div, px, rgb};
@@ -26,6 +28,9 @@ pub(super) struct Exporting {
     format: ExportFormat,
     include_media: bool,
     range: Range,
+    /// Just these messages, when the choosing bar asked; the range
+    /// choices then stay away and what opens only once is left out.
+    only: Option<HashSet<String>>,
     /// The custom range's ends, picked on calendars.
     from: Entity<DateTimePicker>,
     to: Entity<DateTimePicker>,
@@ -34,6 +39,15 @@ pub(super) struct Exporting {
 impl ConversationView {
     /// Opens the export dialog for the open chat.
     pub(super) fn export_chat(&mut self, cx: &mut Context<Self>) {
+        self.open_export(None, cx);
+    }
+
+    /// Opens the export dialog for just the messages `only` names.
+    pub(super) fn export_selected(&mut self, only: HashSet<String>, cx: &mut Context<Self>) {
+        self.open_export(Some(only), cx);
+    }
+
+    fn open_export(&mut self, only: Option<HashSet<String>>, cx: &mut Context<Self>) {
         if self.log.read(cx).open_chat(self.pane).is_none() {
             return;
         }
@@ -42,6 +56,7 @@ impl ConversationView {
             format: ExportFormat::Both,
             include_media: true,
             range: Range::All,
+            only,
             from: cx.new(|_| DateTimePicker::new(month_ago.naive_local())),
             to: cx.new(|_| DateTimePicker::new(Local::now().naive_local())),
         });
@@ -63,9 +78,14 @@ impl ConversationView {
                 });
             }
         };
+        let title = cx.tr(if exporting.only.is_some() {
+            "Export selected"
+        } else {
+            "Export chat"
+        });
         if chat.locked {
             return Some(
-                AlertDialog::new(cx.tr("Export chat"), close.clone())
+                AlertDialog::new(title, close.clone())
                     .description(cx.tr(
                         "This chat is locked on this computer, so it cannot be exported. \
                          Unlock it first.",
@@ -168,9 +188,10 @@ impl ConversationView {
             .child(label("Format"))
             .child(formats)
             .child(media)
-            .child(label("Messages"))
-            .child(ranges);
-        if exporting.range == Range::Custom {
+            .when(exporting.only.is_none(), |body| {
+                body.child(label("Messages")).child(ranges)
+            });
+        if exporting.only.is_none() && exporting.range == Range::Custom {
             body = body
                 .child(label("From"))
                 .child(exporting.from.clone())
@@ -178,12 +199,15 @@ impl ConversationView {
                 .child(exporting.to.clone());
         }
         Some(
-            AlertDialog::new(cx.tr("Export chat"), close.clone())
+            AlertDialog::new(title, close.clone())
                 .body(body)
-                .description(cx.tr(
+                .description(cx.tr(if exporting.only.is_some() {
+                    "The selected messages only. Attachments not downloaded yet and \
+                     messages that open only once are left out."
+                } else {
                     "Only what natizap has here is exported: history that never synced \
-                     to this computer and attachments not downloaded yet are left out.",
-                ))
+                     to this computer and attachments not downloaded yet are left out."
+                }))
                 .action(cx.tr("Cancel"), ButtonVariant::Ghost, close)
                 .action(cx.tr("Export…"), ButtonVariant::Primary, move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.run_export(cx));
@@ -219,11 +243,12 @@ impl ConversationView {
                 }
             }
         };
+        let only = exporting.only.clone();
         let options = ExportOptions {
             format: exporting.format,
             include_media: exporting.include_media,
-            from,
-            to,
+            from: if only.is_some() { None } else { from },
+            to: if only.is_some() { None } else { to },
         };
         let words = Words {
             you: cx.tr("You"),
@@ -254,7 +279,7 @@ impl ConversationView {
             let Ok(writing) = this.update(cx, |this, cx| {
                 this.log
                     .read(cx)
-                    .export(&chat, into, words, theme, options, cx)
+                    .export(&chat, only, into, words, theme, options, cx)
             }) else {
                 return;
             };
