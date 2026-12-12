@@ -10,7 +10,7 @@ use natizap_ui::theme::Theme;
 use natizap_ui::{BadgeTone, Icon, Tr as _, badge, count_label, verified_seal};
 
 use super::ROW_HEIGHT;
-use crate::list::ChatRow;
+use crate::list::{ChatRow, Said};
 
 /// What a chat's row says in place of its last message.
 pub(super) enum Line {
@@ -118,7 +118,10 @@ pub(super) fn chat_row(
         )
 }
 
-/// The chat's last message, or `line` in its place.
+/// The chat's last message, or `line` in its place. A last message that
+/// reads right to left right-aligns, as it does in its bubble; the
+/// typing, agent and draft lines stay left to right, as they are written
+/// in the interface's language.
 fn preview_text(row: &ChatRow, line: Option<Line>, theme: Theme, cx: &App) -> Div {
     let text = div().flex_1().min_w_0().truncate();
     let shown = div().flex_1().min_w_0().flex().items_center().gap_1();
@@ -141,7 +144,16 @@ fn preview_text(row: &ChatRow, line: Option<Line>, theme: Theme, cx: &App) -> Di
                     .child(cx.tr("Draft:")),
             )
             .child(text.child(written)),
-        None => shown.child(text.children(row.said.as_ref().map(|said| said.read(cx)))),
+        None => {
+            // The direction comes from the message itself, not the
+            // drawn line: "You: " or an author's name prefixes it in
+            // Latin, which would read an Arabic message left to right.
+            let rtl = row.said.as_ref().is_some_and(Said::is_rtl);
+            shown.child(
+                text.when(rtl, Styled::text_right)
+                    .children(row.said.as_ref().map(|said| said.read(cx))),
+            )
+        }
     }
 }
 

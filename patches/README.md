@@ -53,3 +53,30 @@ reverses right-to-left runs; Zed fixed that later
 
 Bumping the GPUI pin means copying the new `crates/gpui` here and carrying
 the `natizap:` changes over, until GPUI wraps bidirectional text itself.
+
+## gpui_windows
+
+From [Zed](https://github.com/zed-industries/zed) at the commit the root
+`Cargo.toml` pins, Apache-2.0 licensed; its manifest is written out from
+Zed's workspace with the Git dependencies pinned to the same commit. The
+only change is in `src/direct_write.rs`, marked `natizap:`, plus its tests.
+
+It ports zed-industries/zed#67281 (still open upstream, so no pin bump can
+bring it): DirectWrite had already reordered and shaped each run, but the
+renderer dropped its `bidiLevel` and `baselineOriginX`, so Arabic, Hebrew
+and Persian came out reversed on Windows. A right-to-left run is now laid
+out leftwards from its baseline origin, its glyphs are sorted left to
+right, the run width ignores glyph offsets, and UTF-16 positions map to
+UTF-8 through a table (none for ASCII) since such runs report their
+clusters in descending order. When a style boundary splits an RTL span
+into several runs, the runs are ordered by their position on the line.
+The matching half in the `gpui` copy is `LineLayout::split_at`, which no
+longer assumes glyph byte indices ascend.
+
+Upstream's fix also turns `ShapedRun::glyphs` into an ordered `ShapedGlyphs`
+buffer; this port deliberately does not adopt that API change, so no other
+crate (`gpui_apple`, `gpui_web`, `gpui_wgpu`) needs touching: the
+DirectWrite glyphs are sorted into paint order here, and the split follows
+the run's index order there.
+
+Remove this copy and its patch entry once a Zed release carries #67281.

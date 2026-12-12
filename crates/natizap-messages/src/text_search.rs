@@ -128,6 +128,18 @@ mod tests {
     }
 
     #[test]
+    fn finds_arabic_words_in_mixed_direction_text() {
+        let text = "مرحبا Hello 123 كيف حالك";
+        let found = occurrences(text, "كيف", Case::Insensitive);
+        assert_eq!(
+            found.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(),
+            ["كيف"]
+        );
+        assert!(Case::Insensitive.finds(text, "مرحبا"));
+        assert!(!Case::Insensitive.finds(text, "وداعا"));
+    }
+
+    #[test]
     fn maps_letters_whose_lowered_form_grows_back_to_the_text() {
         // İ lowers to two characters.
         let text = "aİb";

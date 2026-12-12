@@ -10,6 +10,8 @@ const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/figtree/Figtree-Medium.ttf"),
     include_bytes!("../assets/fonts/figtree/Figtree-SemiBold.ttf"),
     FIGTREE_BOLD,
+    include_bytes!("../assets/fonts/noto-sans-arabic/NotoSansArabic-Regular.ttf"),
+    include_bytes!("../assets/fonts/noto-sans-arabic/NotoSansArabic-Bold.ttf"),
     include_bytes!("../assets/fonts/bricolage/BricolageGrotesque-SemiBold.ttf"),
     include_bytes!("../assets/fonts/bricolage/BricolageGrotesque-Bold.ttf"),
     EMOJI,

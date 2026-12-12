@@ -192,6 +192,7 @@ khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42
 # patches/README.md.
 [patch."https://github.com/zed-industries/zed"]
 gpui = { path = "patches/gpui" }
+gpui_windows = { path = "patches/gpui_windows" }
 
 # Skips app state patches already applied instead of failing on them; see
 # patches/README.md. Drop when whatsapp-rust ships the fix.

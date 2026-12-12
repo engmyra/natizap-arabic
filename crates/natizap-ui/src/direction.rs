@@ -47,4 +47,14 @@ mod tests {
         assert!(!is_right_to_left("٣٤٥"));
         assert!(!is_right_to_left(""));
     }
+
+    #[test]
+    fn first_letter_decides_whatever_follows() {
+        assert!(is_right_to_left("مرحبا Hello 123 كيف حالك"));
+        assert!(!is_right_to_left("Hello مرحبا"));
+        assert!(!is_right_to_left("@Mahmoud مرحبا"));
+        assert!(!is_right_to_left("https://example.com مرحبا"));
+        assert!(!is_right_to_left("Hello, how are you?"));
+        assert!(!is_right_to_left("😀"));
+    }
 }

@@ -7,7 +7,7 @@ use gpui::prelude::*;
 use gpui::{App, Div, FontWeight, Image, ObjectFit, SharedString, div, img, px, rgb, svg};
 use natizap_protocol::ContentKind;
 use natizap_ui::theme::Theme;
-use natizap_ui::{Icon, Tr as _};
+use natizap_ui::{Icon, Tr as _, is_right_to_left};
 
 use crate::items::QuotePreview;
 
@@ -52,11 +52,16 @@ pub(crate) fn quote_block(
             None
         }
     };
+    // A right-to-left quote reads from the right edge: its bar moves to
+    // the right, its text right-aligns, and a thumbnail moves to the
+    // left, so the quote mirrors the message it quotes.
+    let rtl = is_right_to_left(&text);
     div()
         .flex()
         .rounded(px(8.0))
         .overflow_hidden()
         .bg(rgb(theme.deep))
+        .when(rtl, Styled::flex_row_reverse)
         .child(div().w(px(3.0)).flex_none().bg(rgb(color)))
         .child(
             div()
@@ -66,7 +71,9 @@ pub(crate) fn quote_block(
                 .flex_col()
                 .px_2()
                 .py_1()
-                .child(name_and_phone(author, color, phone, theme))
+                .child(
+                    name_and_phone(author, color, phone, theme).when(rtl, Styled::flex_row_reverse),
+                )
                 .child(
                     div()
                         .flex()
@@ -74,6 +81,7 @@ pub(crate) fn quote_block(
                         .gap_1()
                         .text_size(px(13.0))
                         .text_color(rgb(theme.muted))
+                        .when(rtl, Styled::flex_row_reverse)
                         .children(icon.map(|icon| {
                             svg()
                                 .path(icon.path())
@@ -81,7 +89,13 @@ pub(crate) fn quote_block(
                                 .flex_none()
                                 .text_color(rgb(theme.muted))
                         }))
-                        .child(div().min_w_0().truncate().child(text)),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .when(rtl, Styled::text_right)
+                                .child(text),
+                        ),
                 ),
         )
         .children(thumbnail.map(|thumbnail| {
@@ -89,7 +103,8 @@ pub(crate) fn quote_block(
                 .w(px(48.0))
                 .flex_none()
                 .self_stretch()
-                .rounded_r(px(8.0))
+                .when(rtl, |picture| picture.rounded_l(px(8.0)))
+                .when(!rtl, |picture| picture.rounded_r(px(8.0)))
                 .object_fit(ObjectFit::Cover)
         }))
 }

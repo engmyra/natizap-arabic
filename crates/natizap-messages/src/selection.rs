@@ -172,13 +172,20 @@ impl TextHit {
         }
     }
 
+    /// The byte index of the stretch `position` falls on, or the
+    /// nearest one when it falls past the text. The text layout
+    /// measures from each row's own left edge as aligned, so a
+    /// right-aligned row needs no shifting here.
+    pub(crate) fn index_for_position(&self, position: Point<Pixels>) -> Result<usize, usize> {
+        self.layout.index_for_position(position)
+    }
+
     /// Where the pointer at `position` falls in the stretch, when it is
     /// level with it.
     fn point_level_with(&self, position: Point<Pixels>) -> Option<TextPoint> {
         let bounds = self.layout.bounds();
         (bounds.top() <= position.y && position.y < bounds.bottom()).then(|| {
             let index = self
-                .layout
                 .index_for_position(position)
                 .unwrap_or_else(|nearest| nearest);
             self.point(index)
@@ -206,7 +213,7 @@ pub(crate) fn selectable(
             // Only a press on a character starts a selection.
             let Some((hit, index)) = down_hits
                 .iter()
-                .find_map(|hit| Some((hit, hit.layout.index_for_position(event.position).ok()?)))
+                .find_map(|hit| Some((hit, hit.index_for_position(event.position).ok()?)))
             else {
                 return;
             };
@@ -396,6 +403,26 @@ mod tests {
         assert_eq!(word(text, 2), "see");
         assert_eq!(word(text, 10), "amanhã");
         assert_eq!(word(text, text.len()), "?");
+    }
+
+    #[test]
+    fn a_double_click_takes_an_arabic_word() {
+        let text = "مرحبا Hello كيف حالك";
+        assert_eq!(word(text, 0), "مرحبا");
+        let at = text.find("كيف").unwrap_or(0);
+        assert_eq!(word(text, at), "كيف");
+        let at = text.find("Hello").unwrap_or(0);
+        assert_eq!(word(text, at), "Hello");
+    }
+
+    #[test]
+    fn an_arabic_message_copies_its_logical_text() {
+        let items = chat_items(&[text_message("1", at(1), false, "مرحبا، كيف حالك؟")]);
+        let selection = select(("1", 0), ("1", "مرحبا، كيف حالك؟".len()));
+        assert_eq!(
+            selection.copied(&items, name).as_deref(),
+            Some("مرحبا، كيف حالك؟")
+        );
     }
 
     #[test]

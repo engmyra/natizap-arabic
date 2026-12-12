@@ -186,15 +186,7 @@ impl Shown<'_> {
                 },
             )
             .on_hover(move |index, _, _, cx| {
-                let link = index.and_then(|index| {
-                    hover_ranges
-                        .iter()
-                        .find(|range| range.contains(&index))
-                        .map(|range| HoveredLink {
-                            key: hover_key.clone(),
-                            range: range.clone(),
-                        })
-                });
+                let link = hovered_link(&hover_key, &hover_ranges, index);
                 let key = hover_key.clone();
                 let _ = hover_view.update(cx, |view, cx| view.hover_link(&key, link, cx));
             });
@@ -207,6 +199,23 @@ impl Shown<'_> {
         };
         Some((element, hit))
     }
+}
+
+/// The link `index` falls on in stretch `key`, or nothing.
+fn hovered_link(
+    key: &SharedString,
+    ranges: &[Range<usize>],
+    index: Option<usize>,
+) -> Option<HoveredLink> {
+    index.and_then(|index| {
+        ranges
+            .iter()
+            .find(|range| range.contains(&index))
+            .map(|range| HoveredLink {
+                key: key.clone(),
+                range: range.clone(),
+            })
+    })
 }
 
 /// What can be clicked in `shown`, the stretch `within` of `text` with its
@@ -423,6 +432,44 @@ mod tests {
             .map(|run| (run.len, run.background_color.is_some()))
             .collect();
         assert_eq!(lit, [(4, false), (2, false), (4, true)]);
+    }
+
+    #[test]
+    fn links_in_mixed_direction_text_keep_their_logical_ranges() {
+        use std::sync::Arc;
+
+        use crate::items::Text as MessageText;
+        // "Call 0971234567 or visit https://example.com" in Arabic.
+        let text = "اتصل على 0971234567 أو زر https://example.com";
+        let url_at = text.find("https://example.com").unwrap_or(0);
+        let phone_at = text.find("0971234567").unwrap_or(0);
+        let message = MessageText {
+            text: text.to_owned().into(),
+            marks: Arc::from([
+                (
+                    phone_at..phone_at + "0971234567".len(),
+                    Mark::Link(LinkKind::Phone),
+                ),
+                (
+                    url_at..url_at + "https://example.com".len(),
+                    Mark::Link(LinkKind::Web),
+                ),
+            ]),
+            mentions: Arc::from([]),
+        };
+        let (ranges, targets) = targets(&message, text, &message.marks, 0..text.len());
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(&text[ranges[0].clone()], "0971234567");
+        assert_eq!(&text[ranges[1].clone()], "https://example.com");
+        assert_eq!(targets.len(), 2);
+        assert!(matches!(
+            targets[0],
+            Target::Link(LinkKind::Phone, ref target) if target.as_str() == "0971234567"
+        ));
+        assert!(matches!(
+            targets[1],
+            Target::Link(LinkKind::Web, ref target) if target.as_str() == "https://example.com"
+        ));
     }
 
     #[test]

@@ -173,14 +173,20 @@ pub const MONO_FONT: &str = "JetBrains Mono";
 /// (see `scripts/build-emoji-font.py`). Without it, emoji that system fonts
 /// such as `DejaVu Sans` also cover render monochrome.
 pub const EMOJI_FONT: &str = "Natizap Emoji";
+/// Arabic text, e.g. in messages: Figtree holds no Arabic glyphs, so
+/// Arabic falls back to this before the emoji font.
+pub const ARABIC_FONT: &str = "Noto Sans Arabic";
 
-/// The app's base font: [`UI_FONT`] with [`EMOJI_FONT`] as fallback. Set it
-/// once at the root; children inherit the fallback even when they change the
-/// family or weight.
+/// The app's base font: [`UI_FONT`] with [`ARABIC_FONT`] and
+/// [`EMOJI_FONT`] as fallbacks. Set it once at the root; children inherit
+/// the fallbacks even when they change the family or weight.
 #[must_use]
 pub fn base_font() -> gpui::Font {
     gpui::Font {
-        fallbacks: Some(gpui::FontFallbacks::from_fonts(vec![EMOJI_FONT.to_owned()])),
+        fallbacks: Some(gpui::FontFallbacks::from_fonts(vec![
+            ARABIC_FONT.to_owned(),
+            EMOJI_FONT.to_owned(),
+        ])),
         ..gpui::font(UI_FONT)
     }
 }

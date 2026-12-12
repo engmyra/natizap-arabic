@@ -147,6 +147,11 @@ pub const PT_BR: Catalog = &[
     ("1 unread message", "1 mensagem não lida"),
     ("{count} unread messages", "{count} mensagens não lidas"),
     ("Latest messages", "Mensagens mais recentes"),
+    (
+        "Load earlier messages from your phone",
+        "Carregar mensagens antigas do celular",
+    ),
+    ("Asking your phone…", "Pedindo ao celular…"),
     // The message's menu and its dialogs.
     ("Send again", "Enviar de novo"),
     ("Edit", "Editar"),
@@ -355,6 +360,14 @@ pub const PT_BR: Catalog = &[
     ("Photos in chats", "Fotos nas conversas"),
     ("Stickers in chats", "Figurinhas nas conversas"),
     ("GIFs and short videos", "GIFs e vídeos curtos"),
+    ("Keep a copy in a folder", "Guardar uma cópia numa pasta"),
+    (
+        "Every file downloaded from now on, in a folder for each chat",
+        "Cada arquivo baixado daqui em diante, numa pasta para cada conversa",
+    ),
+    ("Choose folder…", "Escolher pasta…"),
+    ("Stop", "Parar"),
+    ("Copy downloads here", "Copiar downloads para cá"),
     (
         "GIFs, video notes and short videos",
         "GIFs, recados de vídeo e vídeos curtos",

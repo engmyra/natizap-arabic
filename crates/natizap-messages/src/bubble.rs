@@ -8,7 +8,7 @@ use gpui::{
 use natizap_protocol::{ContentKind, Extra, Forwarding};
 use natizap_ui::motion::ease_out;
 use natizap_ui::theme::Theme;
-use natizap_ui::{Icon, Tr as _, avatar};
+use natizap_ui::{Icon, Tr as _, avatar, is_right_to_left};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -238,6 +238,19 @@ fn render_bubble(
         .into_any_element()
 }
 
+/// Whether `bubble`'s text reads right to left: from its first letter
+/// with a direction, so a message starting in Arabic reads right to
+/// left and one starting in English reads left to right, whatever
+/// follows.
+pub(crate) fn is_rtl(bubble: &Bubble) -> bool {
+    match &bubble.body {
+        Body::Content {
+            text: Some(text), ..
+        } => is_right_to_left(&text.text),
+        _ => false,
+    }
+}
+
 /// The bubble itself: author, attachment, quote, content and time.
 /// A business's buttons, which go under the text and time.
 fn buttons_under(
@@ -407,17 +420,28 @@ fn shape(
                 .map(|link| link::link_card(&bubble.id, link, theme)),
         )
         // Time sits beside short text and drops below text that fills the
-        // bubble, as in WhatsApp.
+        // bubble, as in WhatsApp. For right-to-left text the row runs
+        // right to left, so the time sits on the left of the last line
+        // instead; the bubble itself stays on the sender's side, set in
+        // `render_bubble`, whatever the text's direction.
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_end()
                 .gap_x_2()
+                .when(is_rtl(bubble), Styled::flex_row_reverse)
                 // Without a max width the text keeps its unwrapped width and
                 // overflows the bubble.
                 .child(body.min_w_0().max_w_full())
-                .child(meta.ml_auto().pb(px(1.0))),
+                .child(
+                    if is_rtl(bubble) {
+                        meta.mr_auto()
+                    } else {
+                        meta.ml_auto()
+                    }
+                    .pb(px(1.0)),
+                ),
         )
         .children(translation_line(
             &bubble.id,

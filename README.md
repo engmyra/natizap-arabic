@@ -382,4 +382,4 @@ see [CONTRIBUTING.md](CONTRIBUTING.md#contributor-license-agreement).
 
 It bundles third-party work under its own licenses: FFmpeg (LGPL-2.1-or-later,
 built from source and linked statically), and the Figtree, Bricolage Grotesque,
-JetBrains Mono and Noto Color Emoji fonts (SIL Open Font License 1.1).
+JetBrains Mono, Noto Sans Arabic and Noto Color Emoji fonts (SIL Open Font License 1.1).

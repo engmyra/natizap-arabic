@@ -3,6 +3,7 @@
 
 use gpui::prelude::*;
 use gpui::{App, Div, FontWeight, ObjectFit, SharedString, div, img, px, rgb};
+use natizap_ui::is_right_to_left;
 use natizap_ui::theme::Theme;
 
 use crate::items::LinkCard;
@@ -37,6 +38,13 @@ pub(super) fn link_card(id: &str, link: &LinkCard, theme: Theme) -> impl IntoEle
 
 /// The page's title, description and site.
 fn words(link: &LinkCard, theme: Theme) -> Div {
+    // A page in Arabic reads right to left, like the message linking
+    // to it; its site address stays left to right, as URLs do.
+    let rtl = link
+        .title
+        .as_ref()
+        .or(link.description.as_ref())
+        .is_some_and(|text| is_right_to_left(text));
     div()
         .flex_1()
         .min_w_0()
@@ -50,6 +58,7 @@ fn words(link: &LinkCard, theme: Theme) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(13.5))
                 .line_clamp(2)
+                .when(rtl, Styled::text_right)
                 .child(title)
         }))
         .children(link.description.clone().map(|description| {
@@ -57,6 +66,7 @@ fn words(link: &LinkCard, theme: Theme) -> Div {
                 .text_size(px(12.5))
                 .text_color(rgb(theme.muted))
                 .line_clamp(2)
+                .when(rtl, Styled::text_right)
                 .child(description)
         }))
         .children(link.site.clone().map(|site| {

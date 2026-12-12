@@ -146,25 +146,21 @@ impl LineLayout {
         let mut right_runs = Vec::new();
 
         for run in &self.runs {
-            let split_pos = run.glyphs.partition_point(|g| g.index < byte_index);
+            // natizap: zed-industries/zed#67281 — a right-to-left run's glyphs
+            // are in paint order, so their byte indices descend; partitioning
+            // on the assumption that indices ascend would split it wrongly
+            // and rebase with an underflow. Split by the run's index order.
+            let (left_glyphs, right_glyphs) =
+                split_glyphs_at_index(&run.glyphs, byte_index, x_offset);
 
-            if split_pos > 0 {
+            if !left_glyphs.is_empty() {
                 left_runs.push(ShapedRun {
                     font_id: run.font_id,
-                    glyphs: run.glyphs[..split_pos].to_vec(),
+                    glyphs: left_glyphs,
                 });
             }
 
-            if split_pos < run.glyphs.len() {
-                let right_glyphs = run.glyphs[split_pos..]
-                    .iter()
-                    .map(|g| ShapedGlyph {
-                        id: g.id,
-                        position: point(g.position.x - x_offset, g.position.y),
-                        index: g.index - byte_index,
-                        is_emoji: g.is_emoji,
-                    })
-                    .collect();
+            if !right_glyphs.is_empty() {
                 right_runs.push(ShapedRun {
                     font_id: run.font_id,
                     glyphs: right_glyphs,
@@ -291,6 +287,60 @@ impl LineLayout {
         }
 
         boundaries
+    }
+}
+
+// natizap: zed-industries/zed#67281 — split one run's glyphs at a byte index,
+// returning `(left, right)` with the right half's positions shifted left by
+// `x_offset` and its byte indices rebased to 0. A right-to-left run's glyphs
+// are in paint order, so their byte indices descend; partitioning on the
+// assumption that indices ascend would split it wrongly and rebase with an
+// underflow, so the split follows the run's own index order. (Upstream's fix
+// carries this order on a `ShapedGlyphs` type; this copy keeps plain
+// `Vec<ShapedGlyph>` and classifies the order here instead.)
+fn split_glyphs_at_index(
+    glyphs: &[ShapedGlyph],
+    byte_index: usize,
+    x_offset: Pixels,
+) -> (Vec<ShapedGlyph>, Vec<ShapedGlyph>) {
+    let rebase = |glyph: &ShapedGlyph| ShapedGlyph {
+        id: glyph.id,
+        position: point(glyph.position.x - x_offset, glyph.position.y),
+        index: glyph.index - byte_index,
+        is_emoji: glyph.is_emoji,
+    };
+    let mut ascending = true;
+    let mut descending = true;
+    for pair in glyphs.windows(2) {
+        if pair[0].index < pair[1].index {
+            descending = false;
+        }
+        if pair[0].index > pair[1].index {
+            ascending = false;
+        }
+    }
+    if descending && !ascending {
+        // Paint order with descending indices: glyphs at or after the split
+        // come first, glyphs before it last.
+        let split_pos = glyphs.partition_point(|glyph| glyph.index >= byte_index);
+        let (right, left) = glyphs.split_at(split_pos);
+        (left.to_vec(), right.iter().map(rebase).collect())
+    } else if ascending {
+        let split_pos = glyphs.partition_point(|glyph| glyph.index < byte_index);
+        let (left, right) = glyphs.split_at(split_pos);
+        (left.to_vec(), right.iter().map(rebase).collect())
+    } else {
+        // Mixed order: partition glyph by glyph, keeping paint order in each half.
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for glyph in glyphs {
+            if glyph.index < byte_index {
+                left.push(glyph.clone());
+            } else {
+                right.push(rebase(glyph));
+            }
+        }
+        (left, right)
     }
 }
 
@@ -1062,6 +1112,51 @@ mod tests {
                 glyph_ix: 2
             }],
         );
+    }
+
+    #[test]
+    fn test_split_at_descending_glyph_indices() {
+        // natizap: zed-industries/zed#67281 — a right-to-left run is shaped
+        // in visual order, so its byte indices descend. Splitting must still
+        // put every glyph in exactly one half, with the right half rebased.
+        let mut layout = make_layout(vec![
+            glyph_at(0., 5),
+            glyph_at(10., 4),
+            glyph_at(20., 3),
+            glyph_at(30., 2),
+            glyph_at(40., 1),
+            glyph_at(50., 0),
+        ]);
+        layout.width = px(60.);
+        layout.len = 6;
+        for split in 0..=6 {
+            let (left, right) = layout.split_at(split);
+            let left_indices: Vec<usize> = left
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
+                .collect();
+            let right_indices: Vec<usize> = right
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
+                .collect();
+            assert!(
+                left_indices.iter().all(|index| *index < split),
+                "left glyphs must precede split={split}: {left_indices:?}"
+            );
+            assert!(
+                right_indices.iter().all(|index| *index < 6 - split),
+                "right glyphs must be rebased below {} at split={split}: {right_indices:?}",
+                6 - split
+            );
+            assert_eq!(
+                left_indices.len() + right_indices.len(),
+                6,
+                "every glyph must land in exactly one half at split={split}"
+            );
+            assert_eq!(left.width() + right.width(), layout.width());
+        }
     }
 
     #[test]
