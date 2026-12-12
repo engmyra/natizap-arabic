@@ -47,5 +47,8 @@ tracing-subscriber.workspace = true
 natizap-launcher.workspace = true
 tikv-jemallocator.workspace = true
 
+[build-dependencies]
+embed-resource.workspace = true
+
 [lints]
 workspace = true

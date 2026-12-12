@@ -182,7 +182,7 @@ hands to `MessageLog::file_calls` so each shows in its chat. The calls'
 on with the window closed; its `CallRang` opens a closed window. The
 conversation emits `CallRequested` from its header, voice or video,
 which the binary answers with `CallDesk::place`. The binary draws the
-desk's `CallBar` floating over the chats column, above its Search box, and its `RingCard`
+desk's `CallBar` floating over the chats column (the column moves down clear of it during a call), and its `RingCard`
 over the corner, and places the call as `CallDesk::layout` arranges it: the
 `CallStage` docked over the chat (`CallDesk::docked_height`) or filling
 the chat's area, or the `VideoPanel` floating over the window; the bar's
@@ -471,10 +471,10 @@ Keep this table current when a crate is added, renamed or removed.
   as the gallery shows it.
 - The app draws its own window frame, since GNOME on Wayland leaves
   decorations to the client. The main window has no title bar
-  (`bare_window_frame`): the rail, headed by natizap's mark, the side
-  column and the conversation header reach its top, and a `title_strip`
-  floats over the chat area, moving the window and holding its buttons;
-  on Windows it replaces the system's title bar, in the theme's colour. Other windows keep a title bar
+  (`bare_window_frame`): the rail, headed by natizap's mark, and the side
+  column reach its top, and a `title_strip` takes a row of its own over
+  the chat area, moving the window and holding its buttons; on Windows
+  it replaces the system's title bar, in the theme's colour. Other windows keep a title bar
   (`window_frame`).
 
 ## Workspace conventions

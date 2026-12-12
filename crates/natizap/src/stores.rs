@@ -40,6 +40,7 @@ impl Stores {
         data_dir: &Path,
         models: &Path,
         archived_hold: Entity<ArchivedHold>,
+        own_phone: Option<String>,
         cx: &mut App,
     ) -> Self {
         let protocol = cx.new(|cx| Protocol::new(data_dir.join("session.db"), cx));
@@ -52,6 +53,7 @@ impl Stores {
                 data_dir.join("conversation.conf"),
                 models,
                 archived_hold,
+                own_phone,
                 cx,
             )
         });

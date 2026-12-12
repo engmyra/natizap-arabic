@@ -156,3 +156,9 @@ fn update(
         cx.notify();
     }
 }
+
+/// `zoom` stepped `notches` wheel notches from the centre, for the
+/// viewer's zoom buttons: the wheel's own math, anchored in the middle.
+pub(super) fn stepped(zoom: Zoom, notches: f32, geometry: Geometry) -> Zoom {
+    zoom.wheel(notches, Vec2::default(), geometry.fit, geometry.room)
+}

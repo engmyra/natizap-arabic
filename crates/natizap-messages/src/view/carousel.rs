@@ -229,7 +229,7 @@ impl ConversationView {
             .bg(rgb(theme.deep))
             .text_color(rgb(theme.text))
             .occlude()
-            .child(self.carousel_bar(carousel, cx))
+            .child(self.carousel_bar(carousel, window, cx))
             .child(self.carousel_stage(carousel, window, cx))
             .when(!carousel.view_once, |layer| {
                 layer
@@ -249,7 +249,7 @@ impl ConversationView {
 
     /// Where it is among the chat's photos and videos and when it was
     /// sent, then what can be done with it.
-    fn carousel_bar(&self, carousel: &Carousel, cx: &mut Context<Self>) -> Div {
+    fn carousel_bar(&self, carousel: &Carousel, window: &Window, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
         let media = carousel.current().clone();
         let items = carousel.shelf();
@@ -340,6 +340,16 @@ impl ConversationView {
             .when(keepable, |bar| {
                 let media = media.clone();
                 bar.child(
+                    bar_button("carousel-folder", Icon::Archive, cx.tr("Show in folder")).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.show_media_in_folder(&media, cx);
+                        }),
+                    ),
+                )
+            })
+            .when(keepable, |bar| {
+                let media = media.clone();
+                bar.child(
                     bar_button("carousel-open", Icon::PopOut, cx.tr("Open in other app")).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.open_media_external(&media, cx);
@@ -362,6 +372,43 @@ impl ConversationView {
                     }),
                 )
             }))
+            .when(media.fetch.kind == ContentKind::Photo, |bar| {
+                let geometry = zoom::Geometry::of(&media, window.viewport_size());
+                let percent = (carousel.zoom.scale * 100.0).round() as i32;
+                bar.child(
+                    bar_button("carousel-zoom-out", Icon::Minus, cx.tr("Zoom out")).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(carousel) = this.carousel.as_mut() {
+                                carousel.zoom = zoom::stepped(carousel.zoom, -2.0, geometry);
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                )
+                .child(
+                    Button::new("carousel-zoom-reset")
+                        .label(format!("{percent}%"))
+                        .variant(ButtonVariant::Ghost)
+                        .round()
+                        .tooltip(cx.tr("Reset zoom"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(carousel) = this.carousel.as_mut() {
+                                carousel.zoom = Zoom::default();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    bar_button("carousel-zoom-in", Icon::Plus, cx.tr("Zoom in")).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(carousel) = this.carousel.as_mut() {
+                                carousel.zoom = zoom::stepped(carousel.zoom, 2.0, geometry);
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                )
+            })
             .child(
                 bar_button("carousel-close", Icon::Close, cx.tr("Close (Esc)"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_carousel(cx))),
@@ -497,6 +544,13 @@ impl ConversationView {
                 });
             });
         }
+        let (showing, shown) = (view.clone(), media.clone());
+        menu = menu.action(Icon::Archive, cx.tr("Show in folder"), move |_, cx| {
+            let _ = showing.update(cx, |this, cx| {
+                close_menu(this);
+                this.show_media_in_folder(&shown, cx);
+            });
+        });
         let (opening, opened) = (view.clone(), media.clone());
         menu = menu.action(Icon::PopOut, cx.tr("Open in other app"), move |_, cx| {
             let _ = opening.update(cx, |this, cx| {

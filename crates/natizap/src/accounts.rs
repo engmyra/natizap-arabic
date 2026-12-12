@@ -78,7 +78,13 @@ impl Account {
             status,
             calls,
             calendar,
-        } = Stores::new(path, models, shared.archived_hold.clone(), cx);
+        } = Stores::new(
+            path,
+            models,
+            shared.archived_hold.clone(),
+            dir.known().phone,
+            cx,
+        );
         let pictures =
             cx.new(|cx| ProfilePictures::new(protocol.clone(), path.join("avatars"), cx));
         let notifier = cx.new(|cx| Notifier::new(&protocol, path.join("notifications.conf"), cx));

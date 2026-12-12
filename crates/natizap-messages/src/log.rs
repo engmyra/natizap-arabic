@@ -184,6 +184,9 @@ pub struct MessageLog {
     threads: HashMap<Pane, Thread>,
     sent_count: u64,
     media_dir: PathBuf,
+    /// The account's folder in the chosen download folder, named by
+    /// its phone number; nothing until the number is known.
+    account_folder: Option<String>,
     /// Where the maps of shared places are kept.
     maps_dir: Arc<Path>,
     store_path: PathBuf,
@@ -327,6 +330,7 @@ impl MessageLog {
         settings_path: PathBuf,
         models_dir: &Path,
         archived_hold: Entity<crate::hold::ArchivedHold>,
+        own_phone: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
         let (inputs_tx, inputs) = async_channel::unbounded();
@@ -393,6 +397,7 @@ impl MessageLog {
             sent_count: 0,
             maps_dir: media_dir.join("maps").into(),
             media_dir,
+            account_folder: own_phone.as_deref().and_then(folder::account_folder_name),
             store_path,
             fetching: HashMap::new(),
             posters: HashSet::new(),
@@ -440,6 +445,7 @@ impl MessageLog {
         cx.spawn(async move |this, cx| {
             while connects.recv().await.is_ok() {
                 let reconnected = this.update(cx, |log, cx| {
+                    log.refresh_own_phone(cx);
                     log.retry_failed();
                     log.schedule_online(cx);
                 });

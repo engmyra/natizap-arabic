@@ -5244,6 +5244,7 @@ dependencies = [
  "async-channel",
  "chrono",
  "dirs",
+ "embed-resource",
  "getrandom 0.4.3",
  "gpui",
  "gpui_platform",

@@ -28,7 +28,15 @@ pub(crate) fn run(data_dir: PathBuf, executable: PathBuf, asked: async_channel::
             cx.new(|_| natizap_messages::ArchivedHold::new(data_dir.join("autodownload.conf")));
         let stores: Vec<Stores> = accounts(&data_dir)
             .iter()
-            .map(|account| Stores::new(&account.path, &models, archived_hold.clone(), cx))
+            .map(|account| {
+                Stores::new(
+                    &account.path,
+                    &models,
+                    archived_hold.clone(),
+                    account.known().phone,
+                    cx,
+                )
+            })
             .collect();
         for account in &stores {
             follow_pairing(&account.session, cx);

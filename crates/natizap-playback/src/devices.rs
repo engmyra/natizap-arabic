@@ -90,7 +90,10 @@ pub(crate) fn microphone(key: Option<&str>) -> Option<cpal::Device> {
             .ok()?
             .find(|device| id(device).as_deref() == Some(key))
     })
-    .or_else(|| host.default_input_device())
+    .or_else(|| {
+        let default = host.default_input_device()?;
+        Some(specific(default, host.input_devices().ok()))
+    })
 }
 
 /// The speaker `key` names, else the default one.
@@ -101,7 +104,41 @@ pub(crate) fn speaker(key: Option<&str>) -> Option<cpal::Device> {
             .ok()?
             .find(|device| id(device).as_deref() == Some(key))
     })
-    .or_else(|| host.default_output_device())
+    .or_else(|| {
+        let default = host.default_output_device()?;
+        Some(specific(default, host.output_devices().ok()))
+    })
+}
+
+/// `default` as the enumerated device it names, on Windows: cpal's
+/// default-device handle activates its audio client asynchronously,
+/// and once a device-change notification has left one of Windows'
+/// own pool threads in a single-threaded COM apartment, that
+/// activation fails for the rest of the process with
+/// RPC_E_CHANGED_MODE ("Cannot change thread mode after it is set") —
+/// a call then fails to open its sound at all. The enumerated device
+/// activates directly and never registers the monitor whose
+/// callbacks poison the pool. The cost: a stream no longer follows
+/// the system default changing under it; it stays on the endpoint
+/// that was default when it opened. Elsewhere the default handle is
+/// kept as it was.
+fn specific(
+    default: cpal::Device,
+    enumerated: Option<impl Iterator<Item = cpal::Device>>,
+) -> cpal::Device {
+    if !cfg!(target_os = "windows") {
+        return default;
+    }
+    let Some(wanted) = id(&default) else {
+        return default;
+    };
+    enumerated
+        .and_then(|devices| {
+            devices
+                .into_iter()
+                .find(|device| id(device).as_deref() == Some(&wanted))
+        })
+        .unwrap_or(default)
 }
 
 fn id(device: &cpal::Device) -> Option<String> {

@@ -159,6 +159,8 @@ icons! {
     MicOff => "mic-off.svg",
     /// Minimize the window.
     Minimize => "minimize.svg",
+    /// Take something away, e.g. zoom out.
+    Minus => "minus.svg",
     /// Do Not Disturb.
     Moon => "moon.svg",
     /// More actions, in a menu.

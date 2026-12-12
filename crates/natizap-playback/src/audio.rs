@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
+use cpal::traits::{DeviceTrait as _, StreamTrait as _};
 use cpal::{
     BufferSize, FromSample, SampleFormat, SizedSample, Stream, StreamConfig, SupportedBufferSize,
     SupportedStreamConfig, SupportedStreamConfigRange,
@@ -27,9 +27,7 @@ pub(crate) struct AudioOutput {
 impl AudioOutput {
     /// Opens the default output device for interleaved `f32` samples.
     pub(crate) fn open(clock: Arc<Clock>) -> Result<Self, PlaybackError> {
-        let device = cpal::default_host()
-            .default_output_device()
-            .ok_or(PlaybackError::NoAudioDevice)?;
+        let device = crate::devices::speaker(None).ok_or(PlaybackError::NoAudioDevice)?;
         let config = f32_config(&device)?;
         let channels = usize::from(config.channels);
         clock.drive_with_audio(config.sample_rate);

@@ -131,8 +131,23 @@ impl Root {
         let roomy = f32::from(width) - RAIL_WIDTH - side_width >= 2.0 * LEAST_CONVERSATION;
         let side_shown = mode != SideMode::Drawer && (!split || roomy);
         let drawer = self.drawer(theme, cx);
-        let side =
-            side_shown.then(|| Self::resizable(Part::Side, self.side_sheet(side_width, theme), cx));
+        // While a call is under way its bar floats over the chats
+        // column; the column moves down clear of it, so the bar never
+        // covers the "Chats" heading or the Search box.
+        let in_call = self.desk.read(cx).call(cx).is_some();
+        let side = side_shown.then(|| {
+            div()
+                .h_full()
+                .flex()
+                .flex_col()
+                .when(in_call, |col| col.pt(px(44.0)))
+                .child(div().flex_1().min_h_0().child(Self::resizable(
+                    Part::Side,
+                    self.side_sheet(side_width, theme),
+                    cx,
+                )))
+                .into_any_element()
+        });
         let profile = self.profile_sheet(width, theme, cx);
         div()
             .flex_1()
@@ -162,10 +177,9 @@ impl Root {
                 }
             })
             .child(
-                // The chat header reaches the window's top, level with
-                // the side column: the title strip floats over the chat
-                // area instead of taking a row of its own above it, so
-                // the call bar in it sits over the chats.
+                // The title strip takes a row of its own over the chat
+                // area, in the theme's colour: floating it over the
+                // panes covered their tabs once it had a background.
                 div()
                     .flex_1()
                     .min_w_0()
@@ -173,7 +187,7 @@ impl Root {
                     .relative()
                     .flex()
                     .flex_col()
-                    .pt_3()
+                    .child(strip_room(strip))
                     .child(
                         div()
                             .flex_1()
@@ -192,14 +206,12 @@ impl Root {
                                     .map(|chat| self.chat_area(chat, cx)),
                             )
                             .children(profile),
-                    )
-                    .children(
-                        strip.map(|strip| div().absolute().top_0().left_0().right_0().child(strip)),
                     ),
             )
-            // The call bar floats over the chats column, over the free
-            // space above its Search box, taking no layout room: with no
-            // call it draws nothing and blocks nothing.
+            // The call bar floats over the chats column; the column
+            // moves down clear of it while a call is under way (see
+            // `side` above), so it covers neither the heading nor
+            // Search. With no call it draws nothing and blocks nothing.
             .child(
                 div()
                     .absolute()

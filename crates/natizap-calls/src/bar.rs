@@ -1,4 +1,4 @@
-//! The call under way in the main window's title bar: who, how long, and
+//! The call under way over the chats column: who, how long, and
 //! its controls; and the controls the call's other views share.
 
 use gpui::prelude::*;
@@ -21,7 +21,7 @@ use crate::quality::Quality;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallPoppedOut;
 
-/// The call under way, as a pill in the window's title bar: who, how
+/// The call under way, as a pill over the chats column: who, how
 /// long, and its controls. Draws nothing without a call.
 pub struct CallBar {
     desk: Entity<CallDesk>,

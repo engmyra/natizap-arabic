@@ -6,12 +6,13 @@ use gpui::prelude::*;
 use std::path::Path;
 
 use gpui::{
-    Context, Div, Entity, FontWeight, PathPromptOptions, SharedString, Window, div, px, rgb,
+    ClickEvent, Context, Div, Entity, FontWeight, PathPromptOptions, Pixels, Point, SharedString,
+    Window, div, px, rgb,
 };
 use natizap_ocr::MODELS_MEGABYTES;
 use natizap_ui::Tr as _;
 use natizap_ui::theme::{ActiveTheme as _, Theme};
-use natizap_ui::{Button, ButtonVariant, Icon, Switch, TextInput, fill};
+use natizap_ui::{Button, ButtonVariant, Icon, Menu, Switch, TextInput, fill};
 
 use crate::hold::ArchivedHold;
 use crate::log::{
@@ -27,6 +28,8 @@ pub struct ChatSettings {
     word: Entity<TextInput>,
     /// Its text.
     text: Entity<TextInput>,
+    /// Where the auto-download age menu opened, while open.
+    age_menu: Option<Point<Pixels>>,
 }
 
 impl std::fmt::Debug for ChatSettings {
@@ -51,6 +54,7 @@ impl ChatSettings {
             hold,
             word,
             text,
+            age_menu: None,
         }
     }
 
@@ -163,27 +167,61 @@ impl ChatSettings {
             ))
     }
 
-    /// Buttons choosing how old a message may be and still download on
-    /// its own.
+    /// A compact dropdown choosing how old a message may be and still
+    /// download on its own: the five choices in a menu, so the row's
+    /// label and detail keep their width like every other row's.
     fn age_choices(&self, chosen: AutoAge, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .children(AutoAge::ALL.into_iter().map(|age| {
-                let log = self.log.clone();
-                Button::new(SharedString::from(format!("auto-age-{}", age.label())))
-                    .label(cx.tr(age.label()))
-                    .variant(ButtonVariant::Ghost)
-                    .selected(age == chosen)
-                    .on_click(move |_, _, cx| {
+        let menu = self.age_menu.map(|position| {
+            let view = cx.weak_entity();
+            let mut menu = Menu::new();
+            for age in AutoAge::ALL {
+                let (view, log) = (view.clone(), self.log.clone());
+                menu = menu.action(
+                    if age == chosen {
+                        Icon::Check
+                    } else {
+                        Icon::Clock
+                    },
+                    cx.tr(age.label()),
+                    move |_, cx| {
                         log.update(cx, |log, cx| {
                             let mut taken = log.auto_download();
                             taken.age = age;
                             log.set_auto_download(taken, cx);
                         });
-                    })
-            }))
+                        let _ = view.update(cx, |this, cx| {
+                            this.age_menu = None;
+                            cx.notify();
+                        });
+                    },
+                );
+            }
+            let view = cx.weak_entity();
+            menu.on_dismiss(move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.age_menu = None;
+                    cx.notify();
+                });
+            })
+            .at(position)
+        });
+        div()
+            .flex_none()
+            .child(
+                Button::new("auto-age")
+                    .icon(Icon::ChevronDown)
+                    .label(cx.tr(chosen.label()))
+                    .variant(ButtonVariant::Secondary)
+                    .selected(self.age_menu.is_some())
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        this.age_menu = match this.age_menu {
+                            Some(_) => None,
+                            None => Some(event.position()),
+                        };
+                        cx.notify();
+                    })),
+            )
+            .children(menu)
     }
 
     /// The row of one kind of media: its switch's `id`, `title` and
@@ -234,14 +272,15 @@ impl ChatSettings {
         .detach();
     }
 
-    /// Where downloads go, one folder per chat, and the way to choose
+    /// Where downloads go, a folder for the account's number and in
+    /// it one per chat, and the way to choose
     /// that folder or stop.
     fn download_folder(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
         let folder = self.log.read(cx).download_folder().map(Path::to_owned);
         let detail: SharedString = match &folder {
             Some(folder) => folder.display().to_string().into(),
             None => cx
-                .tr("Every file downloaded from now on, in a folder for each chat")
+                .tr("Every file downloaded from now on, in a folder for your number, then one for each chat")
                 .into(),
         };
         let stop = folder.is_some().then(|| {

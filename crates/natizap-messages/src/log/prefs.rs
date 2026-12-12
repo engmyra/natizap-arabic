@@ -241,7 +241,8 @@ pub(super) struct ChatPrefs {
     pub(super) photo_text: bool,
     /// Which media downloads as soon as it shows.
     pub(super) auto_download: AutoDownload,
-    /// The folder every download is copied into, one folder per chat.
+    /// The folder downloads live in, under the account's number and
+    /// then one folder per chat.
     pub(super) media_copies: Option<PathBuf>,
 }
 

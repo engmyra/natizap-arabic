@@ -42,6 +42,9 @@ impl Root {
         let panel = cx.new(|cx| VideoPanel::new(desk.clone(), pictures.clone(), cx));
         let stage = cx.new(|cx| CallStage::new(desk.clone(), pictures.clone(), cx));
         let picker = cx.new(|cx| SharePicker::new(desk.clone(), cx));
+        // The chats column moves down clear of the call bar while a
+        // call is under way, so the root redraws as calls come and go.
+        cx.observe(desk, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&stage, |root, _, _: &CallPoppedOut, cx| {
             root.pop_out_call(cx);
         })

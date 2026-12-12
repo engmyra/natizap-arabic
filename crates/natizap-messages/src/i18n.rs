@@ -166,6 +166,9 @@ pub const PT_BR: Catalog = &[
     ("Save all…", "Salvar tudo…"),
     ("Save all here", "Salvar tudo aqui"),
     ("Show in folder", "Mostrar na pasta"),
+    ("Zoom in", "Ampliar"),
+    ("Zoom out", "Reduzir"),
+    ("Reset zoom", "Redefinir zoom"),
     ("Open with system player", "Abrir no player do sistema"),
     ("Open in other app", "Abrir em outro aplicativo"),
     ("Open file", "Abrir arquivo"),
@@ -415,6 +418,10 @@ pub const PT_BR: Catalog = &[
         "Em todas as contas; uma conversa em Sempre continua baixando",
     ),
     ("Download folder", "Pasta de downloads"),
+    (
+        "Every file downloaded from now on, in a folder for your number, then one for each chat",
+        "Cada arquivo baixado daqui em diante, numa pasta para o seu número, depois uma para cada conversa",
+    ),
     (
         "Downloads go to natizap's own folder. Choose one to keep them in a folder for each chat instead",
         "Os downloads vão para a pasta do natizap. Escolha uma para guardá-los numa pasta para cada conversa",

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cpal::Stream;
-use cpal::traits::{HostTrait as _, StreamTrait as _};
+use cpal::traits::StreamTrait as _;
 use ffmpeg::util::frame;
 use ffmpeg::{ChannelLayout, Dictionary, codec, format};
 use ffmpeg_next as ffmpeg;
@@ -73,9 +73,7 @@ impl Recorder {
     ///
     /// Fails when there is no microphone or it cannot be opened.
     pub fn start() -> Result<Self, RecordError> {
-        let device = cpal::default_host()
-            .default_input_device()
-            .ok_or(RecordError::NoMicrophone)?;
+        let device = crate::devices::microphone(None).ok_or(RecordError::NoMicrophone)?;
         let samples: Arc<Mutex<Vec<f32>>> = Arc::default();
         let heard = Arc::clone(&samples);
         let (stream, config) = open_microphone(

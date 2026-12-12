@@ -1,5 +1,6 @@
 //! Where downloads live: in a folder the user chose, one folder per
-//! chat, so their files can be found by who sent them and outlive
+//! account (named by its phone number) and in it one per chat, so
+//! their files can be found by who sent them and outlive
 //! natizap's own data; or, with none chosen, in natizap's media folder.
 //! The chosen folder is the primary place, not a copy: the app reads,
 //! plays and opens the file from there. What is already in natizap's
@@ -50,17 +51,48 @@ impl MessageLog {
         if fetch.kind == ContentKind::Document {
             return None;
         }
-        let folder = self.chat_folder(fetch)?;
-        Some(folder.join(fetch.save_name())).filter(|path| path.exists())
+        [self.chat_folder(fetch), self.legacy_chat_folder(fetch)]
+            .into_iter()
+            .flatten()
+            .map(|folder| folder.join(fetch.save_name()))
+            .find(|path| path.exists())
     }
 
-    /// The chosen folder's folder for `fetch`'s chat.
+    /// The chosen folder's folder for `fetch`'s chat: the account's own
+    /// folder, named by its phone number, then the chat's. Nothing
+    /// while the account's number is not known yet: a download then
+    /// stays in natizap's media folder rather than mixing accounts in
+    /// one chat folder.
     fn chat_folder(&self, fetch: &Fetch) -> Option<PathBuf> {
         if fetch.kind == ContentKind::Sticker || fetch.view_once {
             return None;
         }
         let folder = self.prefs.media_copies.as_ref()?;
+        let account = self.account_folder.as_ref()?;
+        Some(
+            folder
+                .join(account)
+                .join(file_name(&self.chat_title(&fetch.origin.chat))),
+        )
+    }
+
+    /// Where downloads went before each account got its own folder:
+    /// straight in the chat's folder. Looked in, never written to, so
+    /// files already there keep being found.
+    fn legacy_chat_folder(&self, fetch: &Fetch) -> Option<PathBuf> {
+        if fetch.kind == ContentKind::Sticker || fetch.view_once {
+            return None;
+        }
+        let folder = self.prefs.media_copies.as_ref()?;
         Some(folder.join(file_name(&self.chat_title(&fetch.origin.chat))))
+    }
+
+    /// Learns the account's phone number from the connection, for its
+    /// download folder.
+    pub(super) fn refresh_own_phone(&mut self, cx: &mut Context<Self>) {
+        if let Some(me) = self.protocol.read(cx).me() {
+            self.account_folder = account_folder_name(me.phone.as_str());
+        }
     }
 
     /// What `chat` is called: its title when it is on screen, else what
@@ -125,4 +157,12 @@ mod tests {
         assert_eq!(std::fs::read(&first)?, b"first");
         std::fs::remove_dir_all(&root)
     }
+}
+
+/// An account's download folder name from its phone number, however it
+/// was written (`+55 11 98765-4321` or the address's digits): the
+/// digits with their `+`, so every writing names the same folder.
+pub(super) fn account_folder_name(raw: &str) -> Option<String> {
+    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
+    (!digits.is_empty()).then(|| format!("+{digits}"))
 }
