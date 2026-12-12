@@ -1,8 +1,10 @@
 //! Being reminded of a message: its menu asks when, a bell beside its time
 //! says one waits, and the app is told when it rings.
 
-use chrono::Local;
-use gpui::{App, Context, WeakEntity};
+use chrono::{DateTime, Datelike as _, Duration, Local, NaiveDateTime, TimeZone as _};
+use gpui::prelude::*;
+use gpui::{App, Context, WeakEntity, div, px, rgb};
+use natizap_ui::theme::ActiveTheme as _;
 use natizap_ui::{AlertDialog, ButtonVariant, Icon, Menu, Tr as _, fill};
 
 use super::ConversationView;
@@ -42,7 +44,7 @@ impl ConversationView {
     }
 
     /// When to be reminded: the times offered to send a message later.
-    pub(super) fn remind_dialog(bubble: &Bubble, cx: &mut Context<Self>) -> AlertDialog {
+    pub(super) fn remind_dialog(&self, bubble: &Bubble, cx: &mut Context<Self>) -> AlertDialog {
         let view = cx.weak_entity();
         let close = {
             let view = view.clone();
@@ -51,8 +53,42 @@ impl ConversationView {
             }
         };
         let summary = summary(bubble, cx);
+        let theme = *cx.theme();
+        let hint = if self.reminder_bad {
+            "That is not a future date and time. Write it like 2026-12-31 09:00."
+        } else {
+            "Or write a date and time, like 2026-12-31 09:00, then pick Custom."
+        };
         let mut dialog = AlertDialog::new(cx.tr("Remind me of this message"), close.clone())
             .description(cx.tr("natizap tells you, even with the window closed."))
+            .body(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .px_3()
+                            .h(px(36.0))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(rgb(theme.raised))
+                            .text_size(px(14.0))
+                            .child(div().flex_1().min_w_0().child(self.reminder_at.clone())),
+                    )
+                    .child(
+                        div()
+                            .px_2()
+                            .text_size(px(12.5))
+                            .text_color(rgb(if self.reminder_bad {
+                                theme.alert
+                            } else {
+                                theme.muted
+                            }))
+                            .child(cx.tr(hint)),
+                    ),
+            )
             .action(cx.tr("Cancel"), ButtonVariant::Ghost, close);
         for (label, at) in later_choices(Local::now()) {
             let (view, id, summary) = (view.clone(), bubble.id.to_string(), summary.clone());
@@ -66,8 +102,58 @@ impl ConversationView {
                 });
             });
         }
-        dialog
+        let (view, id) = (view.clone(), bubble.id.to_string());
+        dialog.action(cx.tr("Custom…"), ButtonVariant::Primary, move |_, cx| {
+            let _ = view.update(cx, |view, cx| {
+                let typed = view.reminder_at.read(cx).text().trim().to_owned();
+                match custom_time(&typed, Local::now()) {
+                    Some(at) => {
+                        view.reminder_bad = false;
+                        view.close_message_popup(cx);
+                        let pane = view.pane;
+                        view.log.update(cx, |log, cx| {
+                            log.remind(pane, id.clone(), summary.clone(), at, cx);
+                        });
+                    }
+                    None => {
+                        view.reminder_bad = true;
+                        cx.notify();
+                    }
+                }
+            });
+        })
     }
+}
+
+/// The future time `typed` names: `2026-12-31 09:00`, `31/12/2026 09:00`,
+/// `31/12 09:00` (this year, else next) or `09:00` (today, else tomorrow).
+fn custom_time(typed: &str, now: DateTime<Local>) -> Option<i64> {
+    let naive = ["%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M:%S"]
+        .into_iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(typed, format).ok())
+        .or_else(|| {
+            NaiveDateTime::parse_from_str(&format!("{} {typed}", now.year()), "%Y %d/%m %H:%M")
+                .ok()
+                .filter(|time| *time > now.naive_local())
+                .or_else(|| {
+                    NaiveDateTime::parse_from_str(
+                        &format!("{} {typed}", now.year() + 1),
+                        "%Y %d/%m %H:%M",
+                    )
+                    .ok()
+                })
+        })
+        .or_else(|| {
+            let time = chrono::NaiveTime::parse_from_str(typed, "%H:%M").ok()?;
+            let today = now.date_naive().and_time(time);
+            Some(if today > now.naive_local() {
+                today
+            } else {
+                today + Duration::days(1)
+            })
+        })?;
+    let at = Local.from_local_datetime(&naive).earliest()?.timestamp();
+    (at > now.timestamp()).then_some(at)
 }
 
 /// What a reminder says of `bubble`: its text, else what it is.

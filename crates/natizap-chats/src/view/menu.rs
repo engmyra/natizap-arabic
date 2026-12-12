@@ -43,6 +43,11 @@ pub struct ChatForgotten {
     pub deleted: bool,
 }
 
+/// The user asked to load a chat's earlier messages from its menu: the
+/// app opens the chat and goes back in it.
+#[derive(Debug, Clone)]
+pub struct EarlierRequested(pub ChatRow);
+
 /// The user let a chat through Do Not Disturb from its menu, or stopped
 /// letting it through.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +137,16 @@ impl ChatListView {
                     });
                 }
             })
+            .action(Icon::ChevronUp, cx.tr("Load earlier messages"), {
+                let (view, row) = (view.clone(), row.clone());
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.close_popup(cx);
+                        this.selected = Some(row.id.clone());
+                        cx.emit(EarlierRequested(row.clone()));
+                    });
+                }
+            })
             .action(Icon::Plus, cx.tr("Open in new tab"), {
                 let (view, row) = (view.clone(), row.clone());
                 move |_, cx| {
@@ -197,6 +212,9 @@ impl ChatListView {
                 act(ChatAction::MarkRead(false)),
             )
         };
+        if !self.labels.all.is_empty() {
+            menu = self.label_menu_items(menu.separator(), row, cx);
+        }
         self.lasting(menu.separator(), row, cx)
     }
 

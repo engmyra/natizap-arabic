@@ -45,6 +45,9 @@ pub enum AccountAsked {
     Added,
     /// Unlink this account and delete its data.
     Removed(AccountId),
+    /// Log this account out: unlink this device, keeping its data here
+    /// so linking again brings the chats back.
+    LoggedOut(AccountId),
 }
 
 /// Every account natizap runs, the one the window shows, and what the user
@@ -105,6 +108,11 @@ impl AccountBook {
     /// Asks for a new account.
     pub fn add(&mut self, cx: &mut Context<Self>) {
         cx.emit(AccountAsked::Added);
+    }
+
+    /// Asks to log `id` out.
+    pub fn log_out(&mut self, id: AccountId, cx: &mut Context<Self>) {
+        cx.emit(AccountAsked::LoggedOut(id));
     }
 
     /// Asks to remove `id`; the first account stays.

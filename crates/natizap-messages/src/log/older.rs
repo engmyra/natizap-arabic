@@ -108,6 +108,19 @@ impl MessageLog {
         cx.notify();
     }
 
+    /// Goes back in `chat`'s conversation, wherever it is open: the next
+    /// messages kept here, or else those the phone sends when asked.
+    pub fn load_earlier(&mut self, chat: &ChatId, cx: &mut Context<Self>) {
+        let pane = self
+            .threads
+            .iter()
+            .find(|(_, thread)| thread.open.id == *chat)
+            .map(|(pane, _)| *pane);
+        if let Some(pane) = pane {
+            self.go_back(pane, cx);
+        }
+    }
+
     /// The phone could not be asked for `chat`'s older messages: the user
     /// may ask again at once rather than wait for an answer never coming.
     pub(super) fn phone_refused(&mut self, chat: &ChatId, cx: &mut Context<Self>) {

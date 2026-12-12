@@ -59,6 +59,7 @@ impl Shell {
                 AccountAsked::Chosen(id) => shell.switch_to(id, cx),
                 AccountAsked::Added => shell.add(cx),
                 AccountAsked::Removed(id) => shell.remove(id, cx),
+                AccountAsked::LoggedOut(id) => shell.log_out(id, cx),
             },
         )
         .detach();
@@ -249,6 +250,27 @@ impl Shell {
             }
         })
         .detach();
+    }
+
+    /// Logs account `id` out: the phone stops listing this device, the
+    /// pairing screen comes back, and the data here stays for the next
+    /// link.
+    fn log_out(&mut self, id: AccountId, cx: &mut Context<Self>) {
+        let Some(account) = self
+            .accounts
+            .iter()
+            .find(|running| running.account.dir.id == id)
+        else {
+            return;
+        };
+        let unlinking = account.account.features.protocol.read(cx).log_out(cx);
+        cx.background_spawn(async move {
+            if let Err(error) = unlinking.await {
+                tracing::warn!(%error, "the phone keeps listing this device");
+            }
+        })
+        .detach();
+        self.refresh_cards(cx);
     }
 
     /// Serves the agent `natizap mcp` connected through `stream`.

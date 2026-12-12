@@ -43,6 +43,19 @@ impl From<Translucent> for gpui::Fill {
     }
 }
 
+/// The colors a chat label's dot can wear, by the key the label is kept
+/// under: green first, as a VIP label wears.
+pub const LABEL_COLORS: &[(&str, u32)] = &[
+    ("green", 0x2fbf71),
+    ("orange", 0xf2994a),
+    ("red", 0xeb5757),
+    ("purple", 0x9b51e0),
+    ("blue", 0x2d9cdb),
+    ("pink", 0xeb51a5),
+    ("yellow", 0xf2c94c),
+    ("teal", 0x00b8a9),
+];
+
 /// Every colour the app draws with. Copied freely: it is a handful of
 /// numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

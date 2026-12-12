@@ -28,6 +28,10 @@ pub(super) enum Then {
     SaveTo(PathBuf),
     /// Put the picture on the clipboard.
     CopyImage,
+    /// Show it in the system's file manager.
+    ShowInFolder,
+    /// Open it with the system's app for it, sound included.
+    OpenExternal,
 }
 
 impl MessageLog {
@@ -52,6 +56,28 @@ impl MessageLog {
         cx: &mut Context<Self>,
     ) {
         self.when_on_disk(fetch, file, Then::SaveTo(dest), cx);
+    }
+
+    /// Shows an attachment in the file manager, downloading it first if
+    /// needed.
+    pub(crate) fn show_in_folder(
+        &mut self,
+        fetch: Fetch,
+        file: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) {
+        self.when_on_disk(fetch, file, Then::ShowInFolder, cx);
+    }
+
+    /// Opens an attachment with the system's app for it — a video or a
+    /// voice note in the system player — downloading it first if needed.
+    pub(crate) fn open_external(
+        &mut self,
+        fetch: Fetch,
+        file: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) {
+        self.when_on_disk(fetch, file, Then::OpenExternal, cx);
     }
 
     /// Puts a picture on the clipboard, downloading it first if needed.
@@ -89,6 +115,8 @@ impl MessageLog {
         match then {
             Then::Keep => {}
             Then::Open => Self::reveal(kind, message_id, file, cx),
+            Then::ShowInFolder => cx.reveal_path(&file),
+            Then::OpenExternal => cx.open_with_system(&file),
             Then::SaveTo(dest) => {
                 cx.background_spawn(async move {
                     if let Err(error) = std::fs::copy(&file, &dest) {

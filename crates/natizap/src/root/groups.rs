@@ -29,7 +29,8 @@ impl Root {
         cx.subscribe_in(
             &picker,
             window,
-            |root, _, ChatsPicked(people), window, cx| {
+            |root, _, picked: &ChatsPicked, window, cx| {
+                let people = &picked.chats;
                 root.picker = None;
                 root.name_group(people.clone(), window, cx);
             },
@@ -85,7 +86,8 @@ impl Root {
                     )
                 });
                 let panel = panel.clone();
-                cx.subscribe(&picker, move |root, _, ChatsPicked(people), cx| {
+                cx.subscribe(&picker, move |root, _, picked: &ChatsPicked, cx| {
+                    let people = &picked.chats;
                     root.picker = None;
                     panel.update(cx, |panel, cx| panel.add_members(people, cx));
                     cx.notify();

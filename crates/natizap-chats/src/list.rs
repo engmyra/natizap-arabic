@@ -205,6 +205,8 @@ pub struct ChatList {
     /// Whether a question is in flight.
     asking: bool,
     snapshot: Snapshot,
+    /// Where the chat labels are kept, beside the cache.
+    labels_path: PathBuf,
     /// Who is typing or recording, in every chat.
     pub(crate) typing: Typing,
     /// Everyone this account blocked, by every address they go by.
@@ -238,6 +240,7 @@ impl ChatList {
             }
         })
         .detach();
+        let labels_path = cache_path.with_file_name("labels.conf");
         let (snapshots_tx, snapshots) = async_channel::unbounded();
         let sync = cx.background_spawn(sync(cache_path, inputs, snapshots_tx));
         let apply = cx.spawn(async move |this, cx| {
@@ -263,11 +266,17 @@ impl ChatList {
             asked: HashSet::new(),
             asking: false,
             snapshot: Snapshot::default(),
+            labels_path,
             typing: Typing::default(),
             blocked: HashSet::new(),
             inputs: inputs_tx,
             _tasks: [forward, sync, apply, typing, blocks],
         }
+    }
+
+    /// Where the chat labels are kept, beside the cache.
+    pub(crate) fn labels_path(&self) -> &Path {
+        &self.labels_path
     }
 
     /// Chats in display order; archived chats are left out.

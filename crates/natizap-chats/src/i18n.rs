@@ -48,6 +48,22 @@ pub const PT_BR: Catalog = &[
     // The right-click menu and its questions.
     ("Open beside", "Abrir ao lado"),
     ("Open in new tab", "Abrir em nova guia"),
+    ("Load earlier messages", "Carregar mensagens anteriores"),
+    ("Add a caption", "Adicionar uma legenda"),
+    ("New label", "Nova etiqueta"),
+    ("Create", "Criar"),
+    (
+        "Right click removes the label",
+        "Clique direito remove a etiqueta",
+    ),
+    (
+        "That name is taken, or empty. Pick another.",
+        "Esse nome já existe, ou está vazio. Escolha outro.",
+    ),
+    (
+        "Then put it on chats from their right-click menu.",
+        "Depois coloque nas conversas pelo menu do clique direito.",
+    ),
     ("Archive chat", "Arquivar conversa"),
     ("Unarchive chat", "Desarquivar conversa"),
     ("Lock chat", "Trancar conversa"),

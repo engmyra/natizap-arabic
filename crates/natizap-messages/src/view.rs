@@ -155,6 +155,10 @@ pub struct ConversationView {
     attach_at: Option<Point<Pixels>>,
     /// Where the send button's menu of times to send later is open.
     later_at: Option<Point<Pixels>>,
+    /// The custom reminder time being typed, and whether the last try
+    /// could not be read as a future date and time.
+    reminder_at: Entity<TextInput>,
+    reminder_bad: bool,
     spelling: Spellcheck,
     /// The message whose info shows.
     info: Option<MessageInfo>,
@@ -292,6 +296,7 @@ impl ConversationView {
         Self::watch_scroll(&messages, cx);
         Self::restore_drafts(&log, cx);
         let composer = cx.new(|cx| TextInput::new("Message", cx).wrapping());
+        let reminder_at = cx.new(|cx| TextInput::new("2026-12-31 09:00", cx));
         let (emoji_picker, reaction_emojis) = Self::emoji_pickers(window, cx);
         // The send button turns into a microphone when the field empties,
         // and an `@` offers the group's members.
@@ -360,6 +365,8 @@ impl ConversationView {
             reaction_picker: None,
             attach_at: None,
             later_at: None,
+            reminder_at,
+            reminder_bad: false,
             spelling: Spellcheck::new(spelling),
             info: None,
             quick_lit: 0,

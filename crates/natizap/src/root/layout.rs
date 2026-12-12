@@ -162,13 +162,18 @@ impl Root {
                 }
             })
             .child(
+                // The chat header reaches the window's top, level with
+                // the side column: the title strip floats over the chat
+                // area instead of taking a row of its own above it, so
+                // the call bar in it sits over the chats.
                 div()
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .relative()
                     .flex()
                     .flex_col()
-                    .child(strip_room(strip))
+                    .pt_3()
                     .child(
                         div()
                             .flex_1()
@@ -187,6 +192,9 @@ impl Root {
                                     .map(|chat| self.chat_area(chat, cx)),
                             )
                             .children(profile),
+                    )
+                    .children(
+                        strip.map(|strip| div().absolute().top_0().left_0().right_0().child(strip)),
                     ),
             )
             .children(drawer)

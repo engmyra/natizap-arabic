@@ -209,7 +209,8 @@ impl Root {
                     )
                 });
                 let (chats, messages) = (chats.clone(), messages.clone());
-                cx.subscribe(&picker, move |root, _, ChatsPicked(picked), cx| {
+                cx.subscribe(&picker, move |root, _, picked: &ChatsPicked, cx| {
+                    let picked = &picked.chats;
                     let cards: Vec<Card> = chats
                         .read(cx)
                         .rows()

@@ -78,11 +78,21 @@ impl ChatListView {
     /// rest, narrowed by the chip and the search.
     pub(super) fn shown_rows(&self, cx: &App) -> Vec<ChatRow> {
         let list = self.list.read(cx);
-        narrowed(
+        let rows = narrowed(
             self.folder.rows(list),
             self.filter,
             self.search.read(cx).text(),
-        )
+        );
+        match &self.active_label {
+            None => rows,
+            Some(name) => rows
+                .into_iter()
+                .filter(|row| {
+                    self.labels.carries(&row.addresses, name)
+                        || self.labels.carries(std::slice::from_ref(&row.id), name)
+                })
+                .collect(),
+        }
     }
 }
 

@@ -2,8 +2,9 @@
 //! bubble, albums of them in a grid, and stickers with no bubble at all.
 
 use gpui::prelude::*;
-use gpui::{App, Corners, Div, Edges, FontWeight, Pixels, WeakEntity, div, px, rgb};
+use gpui::{App, Corners, Div, Edges, FontWeight, Pixels, WeakEntity, div, px, rgb, svg};
 use natizap_ui::theme::{ActiveTheme as _, DISPLAY_FONT, Theme};
+use natizap_ui::{Icon, Tooltip, Tr as _};
 
 use super::mosaic::{self, Tile};
 use super::{
@@ -160,11 +161,38 @@ pub(super) fn album_bubble(
                 )
             })
     };
+    let download_all = {
+        let (view, bubble) = (view.clone(), bubble.clone());
+        capsule(theme)
+            .id("album-download-all")
+            .absolute()
+            .top(px(CAPSULE_INSET))
+            .left(px(CAPSULE_INSET))
+            .cursor_pointer()
+            .tooltip(Tooltip::text(cx.tr("Download all")))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = view.update(cx, |view, cx| view.download_album(&bubble, cx));
+            })
+            .child(
+                svg()
+                    .path(Icon::Download.path())
+                    .size(px(15.0))
+                    .text_color(rgb(theme.text)),
+            )
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(rgb(theme.text))
+                    .child(pictures.len().to_string()),
+            )
+    };
     let album = div()
         .relative()
         .w(px(mosaic::WIDTH))
         .max_w_full()
         .h(px(height))
+        .child(download_all)
         .children(
             tiles
                 .iter()

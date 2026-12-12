@@ -20,6 +20,7 @@ use crate::list::{ChatList, ChatRow};
 
 mod dragging;
 mod folders;
+mod labels;
 mod menu;
 mod row;
 mod searching;
@@ -29,7 +30,7 @@ pub use dragging::DraggedChat;
 pub use folders::LockedChatsRequested;
 use folders::{ARCHIVE_ABOUT, Folder, LOCKED_ABOUT, folder_header};
 use menu::ChatPopup;
-pub use menu::{ChatForgotten, LetThroughToggled};
+pub use menu::{ChatForgotten, EarlierRequested, LetThroughToggled};
 use row::{Line, chat_row, folded_row};
 pub use searching::QueryChanged;
 pub use stepping::{ChatAt, ChatStep, NextChat, NextUnreadChat, PreviousChat};
@@ -70,6 +71,15 @@ pub struct ChatListView {
     drafts: HashMap<ChatId, SharedString>,
     /// Folded to a column of pictures, too narrow for names.
     folded: bool,
+    /// The colored labels put on chats, kept on this computer.
+    labels: crate::labels::Labels,
+    /// The label whose chats alone show, when a pill is lit.
+    active_label: Option<String>,
+    /// Making a label: the dialog, its name field and chosen color.
+    making_label: bool,
+    label_input: Entity<TextInput>,
+    label_color: &'static str,
+    label_bad: bool,
 }
 
 /// The user picked a chat in the list.
@@ -94,6 +104,7 @@ impl EventEmitter<ChatOpenedInTab> for ChatListView {}
 impl EventEmitter<QueryChanged> for ChatListView {}
 impl EventEmitter<ChatForgotten> for ChatListView {}
 impl EventEmitter<LetThroughToggled> for ChatListView {}
+impl EventEmitter<EarlierRequested> for ChatListView {}
 
 /// The user clicked the ringed avatar of someone with a status.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +123,8 @@ impl ChatListView {
         cx.observe(&list, |_, _, cx| cx.notify()).detach();
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let search = cx.new(|cx| TextInput::new("Search", cx));
+        let labels = crate::labels::Labels::load(list.read(cx).labels_path());
+        let label_input = cx.new(|cx| TextInput::new("VIP", cx));
         // Typing narrows the list, and searches the messages.
         cx.observe(&search, |view, _, cx| {
             view.query_changed(cx);
@@ -137,6 +150,12 @@ impl ChatListView {
             popup: None,
             drafts: HashMap::new(),
             folded: false,
+            labels,
+            active_label: None,
+            making_label: false,
+            label_input,
+            label_color: natizap_ui::theme::LABEL_COLORS[0].0,
+            label_bad: false,
         }
     }
 
@@ -226,7 +245,8 @@ impl Render for ChatListView {
             .iter()
             .filter(|row| row.unread > 0 || row.marked_unread)
             .count();
-        let narrowing = !query.trim().is_empty() || self.filter != Filter::All;
+        let narrowing =
+            !query.trim().is_empty() || self.filter != Filter::All || self.active_label.is_some();
 
         let nothing_yet = source.is_empty();
         let body = if let Some(searching) = self.searching(rows.clone(), cx) {
@@ -286,6 +306,9 @@ impl Render for ChatListView {
                     cx,
                 )))
             })
+            .when(self.folder == Folder::Chats, |panel| {
+                panel.child(self.label_pills(theme, cx))
+            })
             .child(div().h_2())
             .when(self.folder == Folder::Chats && !narrowing, |panel| {
                 let entries: Vec<Div> = self
@@ -296,6 +319,7 @@ impl Render for ChatListView {
                 panel.children(entries)
             })
             .child(body)
+            .children(self.label_dialog(cx))
             .children(self.popup(cx))
             .into_any_element()
     }

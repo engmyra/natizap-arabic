@@ -65,7 +65,7 @@ Each feature crate owns its GPUI views, logic and local cache together
 (colocation); `natizap-ui` holds only components that several features
 share. Local data lives in the platform's per-user data directory, one
 file per owner (`session.db` for protocol keys, `chats.db` for the chat
-list, `messages.db` for messages, `notifications.conf` for notification
+list, `labels.conf` for the colored labels put on chats here, `messages.db` for messages, `notifications.conf` for notification
 settings and the alert words that notify even in muted chats, `focus.conf` for Do Not Disturb (by hand, its schedule and the chats let through), `calls.conf` for the call settings (ringtone, devices, volumes, the ringing card's place, the docked call's height and the floating one's width), `conversation.conf` for chat settings, `themes.conf` for the chosen theme, language, glass and motion and `themes/` for the user's own, `stickers.db` for favorite stickers, `status.db` for the last
 day's status updates and `media/status/` for their files, `calls.db` for
 the call history, `calendar.db` for the calendar's events and the plans
@@ -471,9 +471,10 @@ Keep this table current when a crate is added, renamed or removed.
   as the gallery shows it.
 - The app draws its own window frame, since GNOME on Wayland leaves
   decorations to the client. The main window has no title bar
-  (`bare_window_frame`): the rail, headed by natizap's mark, and the side
-  column reach its top, and a `title_strip` over the conversation moves
-  the window and holds its buttons. Other windows keep a title bar
+  (`bare_window_frame`): the rail, headed by natizap's mark, the side
+  column and the conversation header reach its top, and a `title_strip`
+  floats over the chat area — its call bar over the chats — moving the
+  window and holding its buttons. Other windows keep a title bar
   (`window_frame`).
 
 ## Workspace conventions

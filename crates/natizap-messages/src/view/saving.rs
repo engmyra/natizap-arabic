@@ -1,10 +1,11 @@
 //! Saving an attachment where the user picks, copying a picture, and
 //! stopping a download.
 
-use gpui::Context;
+use gpui::{Context, PathPromptOptions};
+use natizap_ui::Tr as _;
 
 use super::ConversationView;
-use crate::items::MediaView;
+use crate::items::{Bubble, MediaView};
 
 impl ConversationView {
     /// Stops downloading `media`, as the ring around its button asked.
@@ -34,6 +35,67 @@ impl ConversationView {
             let _ = this.update(cx, |this, cx| {
                 this.log
                     .update(cx, |log, cx| log.save_as(fetch, file.as_deref(), dest, cx));
+            });
+        })
+        .detach();
+    }
+
+    /// Shows `media`'s file in the file manager, downloading it first.
+    pub(crate) fn show_media_in_folder(&mut self, media: &MediaView, cx: &mut Context<Self>) {
+        let (fetch, file) = (media.fetch.clone(), media.file.clone());
+        self.log
+            .update(cx, |log, cx| log.show_in_folder(fetch, file.as_deref(), cx));
+    }
+
+    /// Opens `media` with the system's app for it, downloading it first.
+    pub(crate) fn open_media_external(&mut self, media: &MediaView, cx: &mut Context<Self>) {
+        let (fetch, file) = (media.fetch.clone(), media.file.clone());
+        self.log
+            .update(cx, |log, cx| log.open_external(fetch, file.as_deref(), cx));
+    }
+
+    /// Downloads every picture and video of `bubble`'s album.
+    pub(crate) fn download_album(&mut self, bubble: &Bubble, cx: &mut Context<Self>) {
+        let medias: Vec<MediaView> = bubble.media.iter().chain(&bubble.album).cloned().collect();
+        self.log.update(cx, |log, cx| {
+            for media in medias {
+                log.download(media.fetch, cx);
+            }
+        });
+    }
+
+    /// Asks for a folder, then saves every picture and video of
+    /// `bubble`'s album into it, downloading what is not here yet.
+    pub(crate) fn save_album(&mut self, bubble: &Bubble, cx: &mut Context<Self>) {
+        let medias: Vec<MediaView> = bubble.media.iter().chain(&bubble.album).cloned().collect();
+        let picking = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(cx.tr("Save all here").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let into = match picking.await {
+                Ok(Ok(Some(mut paths))) if !paths.is_empty() => paths.swap_remove(0),
+                Ok(Ok(_)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "could not ask where to save an album");
+                    return;
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.log.update(cx, |log, cx| {
+                    let mut used = std::collections::HashSet::new();
+                    for media in medias {
+                        let mut name = media.fetch.save_name();
+                        let mut copy = 1;
+                        while !used.insert(name.clone()) {
+                            copy += 1;
+                            name = format!("{copy}-{}", media.fetch.save_name());
+                        }
+                        log.save_as(media.fetch, media.file.as_deref(), into.join(name), cx);
+                    }
+                });
             });
         })
         .detach();

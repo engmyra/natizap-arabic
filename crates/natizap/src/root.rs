@@ -10,7 +10,7 @@ use natizap_calls::{CallDesk, CallLog, CallWindow};
 use natizap_channels::ChannelBook;
 use natizap_chats::{
     ChatList, ChatListView, ChatOpenedBeside, ChatOpenedInTab, ChatPicker, ChatRow, ChatSelected,
-    ChatSwitcher, ChatsPicked, PickerDismissed,
+    ChatSwitcher, ChatsPicked, EarlierRequested, PickerDismissed,
 };
 use natizap_contacts::{OwnProfile, ProfilePanel};
 use natizap_groups::CommunityBook;
@@ -216,6 +216,14 @@ impl Root {
         })
         .detach();
         Self::open_from_list(&chat_list, cx);
+        cx.subscribe(&chat_list, |root, _, EarlierRequested(row), cx| {
+            root.history.visit(row.id.clone());
+            root.open_chat(row, cx);
+            let chat = row.id.clone();
+            root.messages
+                .update(cx, |log, cx| log.load_earlier(&chat, cx));
+        })
+        .detach();
         Self::forward_through_picker(messages, &chats, pictures, window, cx);
         Self::share_names(&chats, messages, cx);
         Self::follow_list_menu(&chat_list, &chats, messages, cx);
@@ -302,18 +310,23 @@ impl Root {
             messages,
             window,
             move |root, _, request: &ForwardRequested, window, cx| {
+                let caption = request.caption();
                 let picker = cx.new(|cx| {
-                    ChatPicker::new(
+                    ChatPicker::with_caption(
                         cx.tr("Forward to"),
                         forward_chats.clone(),
                         forward_pictures.clone(),
+                        caption,
                         window,
                         cx,
                     )
                 });
                 let (messages, request) = (forward_messages.clone(), request.clone());
-                cx.subscribe(&picker, move |root, _, ChatsPicked(chats), cx| {
-                    messages.update(cx, |log, cx| log.forward(&request, chats.clone(), cx));
+                cx.subscribe(&picker, move |root, _, picked: &ChatsPicked, cx| {
+                    let request = request.clone().with_caption(picked.caption.clone());
+                    messages.update(cx, |log, cx| {
+                        log.forward(&request, picked.chats.clone(), cx);
+                    });
                     root.picker = None;
                     cx.notify();
                 })

@@ -15,6 +15,8 @@ pub struct AccountSettings {
     book: Entity<AccountBook>,
     /// The account whose removal waits for a second click.
     confirming: Option<AccountId>,
+    /// The account whose logout waits for a second click.
+    logging_out: Option<AccountId>,
 }
 
 impl AccountSettings {
@@ -24,6 +26,7 @@ impl AccountSettings {
         Self {
             book,
             confirming: None,
+            logging_out: None,
         }
     }
 
@@ -79,12 +82,17 @@ impl AccountSettings {
         let id = card.id;
         let slot = div().flex().items_center().gap_2();
         if id == active {
-            return slot.child(
+            let slot = slot.child(
                 div()
                     .text_size(px(12.5))
                     .text_color(rgb(theme.muted))
                     .child(cx.tr("Shown now")),
             );
+            return if card.unlinked {
+                slot
+            } else {
+                slot.child(self.log_out_button(id, cx))
+            };
         }
         let slot = slot.child(
             Button::new(SharedString::from(format!("account-show-{}", id.number())))
@@ -121,6 +129,38 @@ impl AccountSettings {
                 cx.notify();
             })),
         )
+    }
+}
+
+impl AccountSettings {
+    /// Log out, asking with a second click first: the phone stops
+    /// listing this device, and linking again is needed to come back.
+    fn log_out_button(&self, id: AccountId, cx: &mut Context<Self>) -> Button {
+        let confirming = self.logging_out == Some(id);
+        Button::new(SharedString::from(format!(
+            "account-log-out-{}",
+            id.number()
+        )))
+        .label(cx.tr(if confirming {
+            "Log out for good"
+        } else {
+            "Log out"
+        }))
+        .variant(if confirming {
+            ButtonVariant::Danger
+        } else {
+            ButtonVariant::Ghost
+        })
+        .tooltip(cx.tr("Unlink this device from your phone"))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if this.logging_out == Some(id) {
+                this.logging_out = None;
+                this.book.update(cx, |book, cx| book.log_out(id, cx));
+            } else {
+                this.logging_out = Some(id);
+            }
+            cx.notify();
+        }))
     }
 }
 

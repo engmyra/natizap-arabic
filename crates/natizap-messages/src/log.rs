@@ -252,6 +252,35 @@ pub struct ForwardRequested {
     messages: Vec<Forwarded>,
 }
 
+impl ForwardRequested {
+    /// The caption the user may edit before sending: a single media
+    /// message's, empty when it has none. Text messages and several at
+    /// once keep theirs as they are.
+    #[must_use]
+    pub fn caption(&self) -> Option<String> {
+        let [only] = self.messages.as_slice() else {
+            return None;
+        };
+        only.forward
+            .media
+            .as_ref()
+            .map(|_| only.forward.text.clone().unwrap_or_default())
+    }
+
+    /// This request with its caption replaced by `caption`; an empty one
+    /// removes it. `None` leaves the request as it was.
+    #[must_use]
+    pub fn with_caption(mut self, caption: Option<String>) -> Self {
+        if let Some(caption) = caption {
+            if let [only] = self.messages.as_mut_slice() {
+                let caption = caption.trim().to_owned();
+                only.forward.text = (!caption.is_empty()).then_some(caption);
+            }
+        }
+        self
+    }
+}
+
 /// One message to forward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Forwarded {

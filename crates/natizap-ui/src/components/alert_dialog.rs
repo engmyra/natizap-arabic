@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, FontWeight, SharedString, Window, div, px, rgb};
+use gpui::{AnyElement, App, ClickEvent, FontWeight, SharedString, Window, div, px, rgb};
 
 use crate::components::button::{Button, ButtonVariant};
 use crate::components::dialog::dialog;
@@ -18,6 +18,7 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct AlertDialog {
     title: SharedString,
     description: Option<SharedString>,
+    body: Option<AnyElement>,
     actions: Vec<(SharedString, ButtonVariant, Handler)>,
     on_dismiss: Handler,
 }
@@ -39,6 +40,7 @@ impl AlertDialog {
         Self {
             title: title.into(),
             description: None,
+            body: None,
             actions: Vec::new(),
             on_dismiss: Rc::new(on_dismiss),
         }
@@ -48,6 +50,14 @@ impl AlertDialog {
     #[must_use]
     pub fn description(mut self, text: impl Into<SharedString>) -> Self {
         self.description = Some(text.into());
+        self
+    }
+
+    /// Something of the asker's own under the description, e.g. a field
+    /// to type a date into.
+    #[must_use]
+    pub fn body(mut self, body: impl IntoElement) -> Self {
+        self.body = Some(body.into_any_element());
         self
     }
 
@@ -87,6 +97,7 @@ impl RenderOnce for AlertDialog {
                     .text_color(rgb(theme.text))
                     .child(self.title),
             )
+            .children(self.body)
             .children(self.description.map(|text| {
                 div()
                     .text_size(px(14.0))

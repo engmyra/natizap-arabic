@@ -162,6 +162,12 @@ pub const PT_BR: Catalog = &[
     ("Select", "Selecionar"),
     ("Copy image", "Copiar imagem"),
     ("Save as…", "Salvar como…"),
+    ("Download all", "Baixar tudo"),
+    ("Save all…", "Salvar tudo…"),
+    ("Save all here", "Salvar tudo aqui"),
+    ("Show in folder", "Mostrar na pasta"),
+    ("Open with system player", "Abrir no player do sistema"),
+    ("Open file", "Abrir arquivo"),
     ("Forward", "Encaminhar"),
     ("Pin", "Fixar"),
     ("Unpin", "Desafixar"),
@@ -169,6 +175,15 @@ pub const PT_BR: Catalog = &[
     ("Remind me", "Lembrar-me"),
     ("Cancel reminder ({when})", "Cancelar lembrete ({when})"),
     ("Remind me of this message", "Lembrar desta mensagem"),
+    ("Custom…", "Personalizado…"),
+    (
+        "Or write a date and time, like 2026-12-31 09:00, then pick Custom.",
+        "Ou escreva uma data e hora, como 2026-12-31 09:00, e escolha Personalizado.",
+    ),
+    (
+        "That is not a future date and time. Write it like 2026-12-31 09:00.",
+        "Isso não é uma data e hora futura. Escreva como 2026-12-31 09:00.",
+    ),
     (
         "natizap tells you, even with the window closed.",
         "O natizap avisa, mesmo com a janela fechada.",

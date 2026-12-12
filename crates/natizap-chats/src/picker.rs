@@ -21,7 +21,13 @@ const ROW_HEIGHT: f32 = 56.0;
 /// The user chose these chats and pressed send: for people, by their
 /// phone-number address when the list knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChatsPicked(pub Vec<ChatId>);
+pub struct ChatsPicked {
+    /// The chats chosen.
+    pub chats: Vec<ChatId>,
+    /// The caption as edited in the picker, when it offered one: empty
+    /// removes the caption.
+    pub caption: Option<String>,
+}
 
 /// What the picker chooses.
 #[derive(Debug, Clone)]
@@ -47,6 +53,8 @@ pub struct ChatPicker {
     list: Entity<ChatList>,
     pictures: Entity<ProfilePictures>,
     search: Entity<TextInput>,
+    /// The caption being edited, when forwarding media.
+    caption: Option<Entity<TextInput>>,
     chosen: Vec<ChatId>,
 }
 
@@ -62,7 +70,36 @@ impl ChatPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(title.into(), Choosing::Chats, list, pictures, window, cx)
+        Self::build(
+            title.into(),
+            Choosing::Chats,
+            list,
+            pictures,
+            None,
+            window,
+            cx,
+        )
+    }
+
+    /// A picker for forwarding, with the message's caption under the
+    /// list to edit, remove or add before sending; `None` offers none.
+    pub fn with_caption(
+        title: impl Into<SharedString>,
+        list: Entity<ChatList>,
+        pictures: Entity<ProfilePictures>,
+        caption: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(
+            title.into(),
+            Choosing::Chats,
+            list,
+            pictures,
+            caption,
+            window,
+            cx,
+        )
     }
 
     /// A picker headed `title` over the people among `list`'s chats, as
@@ -78,7 +115,7 @@ impl ChatPicker {
         let choosing = Choosing::People {
             confirm: confirm.into(),
         };
-        Self::build(title.into(), choosing, list, pictures, window, cx)
+        Self::build(title.into(), choosing, list, pictures, None, window, cx)
     }
 
     fn build(
@@ -86,10 +123,19 @@ impl ChatPicker {
         choosing: Choosing,
         list: Entity<ChatList>,
         pictures: Entity<ProfilePictures>,
+        caption: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| TextInput::new("Search", cx));
+        let caption = caption.map(|text| {
+            let input = cx.new(|cx| TextInput::new("Add a caption", cx).wrapping());
+            if !text.is_empty() {
+                input.update(cx, |input, cx| input.insert(&text, window, cx));
+            }
+            cx.observe(&input, |_, _, cx| cx.notify()).detach();
+            input
+        });
         // Typing narrows the list.
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
@@ -100,6 +146,7 @@ impl ChatPicker {
             list,
             pictures,
             search,
+            caption,
             chosen: Vec::new(),
         }
     }
@@ -138,12 +185,20 @@ impl ChatPicker {
     /// What the chosen chats are handed over as: people by their number.
     fn picked(&mut self, cx: &Context<Self>) -> ChatsPicked {
         let chosen = std::mem::take(&mut self.chosen);
+        let caption = self
+            .caption
+            .as_ref()
+            .map(|input| input.read(cx).text().to_owned());
         if matches!(self.choosing, Choosing::Chats) {
-            return ChatsPicked(chosen);
+            return ChatsPicked {
+                chats: chosen,
+                caption,
+            };
         }
         let rows = self.list.read(cx).rows();
-        ChatsPicked(
-            chosen
+        ChatsPicked {
+            caption,
+            chats: chosen
                 .into_iter()
                 .map(|chat| {
                     rows.iter()
@@ -157,7 +212,7 @@ impl ChatPicker {
                         .unwrap_or(chat)
                 })
                 .collect(),
-        )
+        }
     }
 
     fn toggle(&mut self, chat: &ChatId, cx: &mut Context<Self>) {
@@ -261,6 +316,17 @@ impl Render for ChatPicker {
                     .px_2()
                     .child(list),
             )
+            .children(self.caption.as_ref().map(|caption| {
+                div()
+                    .mx_4()
+                    .mb_2()
+                    .px_4()
+                    .py_2()
+                    .rounded_xl()
+                    .bg(rgb(theme.raised))
+                    .text_color(rgb(theme.text))
+                    .child(caption.clone())
+            }))
             .child(self.footer(cx));
         let picker = cx.weak_entity();
         dialog(

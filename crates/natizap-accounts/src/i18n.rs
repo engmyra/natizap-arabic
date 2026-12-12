@@ -21,4 +21,10 @@ pub const PT_BR: Catalog = &[
          a da tela.",
     ),
     ("Add account", "Adicionar conta"),
+    ("Log out", "Sair"),
+    ("Log out for good", "Sair de vez"),
+    (
+        "Unlink this device from your phone",
+        "Desconectar este aparelho do seu celular",
+    ),
 ];

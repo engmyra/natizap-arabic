@@ -106,7 +106,7 @@ impl ConversationView {
             }
             MessagePopup::Reminding(id) => {
                 let bubble = self.bubble(id, cx)?;
-                Some(Self::remind_dialog(&bubble, cx).into_any_element())
+                Some(self.remind_dialog(&bubble, cx).into_any_element())
             }
             MessagePopup::Translating(id) => {
                 let bubble = self.bubble(id, cx)?;
@@ -425,6 +425,53 @@ fn with_saving(
             });
         });
     }
+    let album = !bubble.album.is_empty();
+    if album {
+        let (downloading, album_bubble) = (view.clone(), bubble.clone());
+        menu = menu.action(Icon::Download, cx.tr("Download all"), move |_, cx| {
+            let _ = downloading.update(cx, |view, cx| {
+                view.close_message_popup(cx);
+                view.download_album(&album_bubble, cx);
+            });
+        });
+        let (saving, album_bubble) = (view.clone(), bubble.clone());
+        menu = menu.action(Icon::Download, cx.tr("Save all…"), move |_, cx| {
+            let _ = saving.update(cx, |view, cx| {
+                view.close_message_popup(cx);
+                view.save_album(&album_bubble, cx);
+            });
+        });
+    }
+    let (showing, shown) = (view.clone(), media.clone());
+    menu = menu.action(Icon::Archive, cx.tr("Show in folder"), move |_, cx| {
+        let _ = showing.update(cx, |view, cx| {
+            view.close_message_popup(cx);
+            view.show_media_in_folder(&shown, cx);
+        });
+    });
+    if matches!(
+        media.fetch.kind,
+        ContentKind::Video | ContentKind::VoiceMessage | ContentKind::Audio
+    ) {
+        let (opening, opened) = (view.clone(), media.clone());
+        menu = menu.action(
+            Icon::Play,
+            cx.tr("Open with system player"),
+            move |_, cx| {
+                let _ = opening.update(cx, |view, cx| {
+                    view.close_message_popup(cx);
+                    view.open_media_external(&opened, cx);
+                });
+            },
+        );
+    }
+    let (opening, opened) = (view.clone(), media.clone());
+    menu = menu.action(Icon::PopOut, cx.tr("Open file"), move |_, cx| {
+        let _ = opening.update(cx, |view, cx| {
+            view.close_message_popup(cx);
+            view.open_media_external(&opened, cx);
+        });
+    });
     let view = view.clone();
     menu.action(Icon::Download, cx.tr("Save as…"), move |_, cx| {
         let _ = view.update(cx, |view, cx| {
