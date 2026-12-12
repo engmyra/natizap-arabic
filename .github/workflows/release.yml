@@ -32,6 +32,7 @@ env:
 
 jobs:
   linux:
+    if: false # windows-only build on this fork
     strategy:
       # Each build stands alone: one failing should not cancel the rest.
       fail-fast: false
@@ -219,10 +220,6 @@ jobs:
             msvc: x64
             carch: x86_64
             runner: windows-2022
-          - arch: arm64
-            msvc: arm64
-            carch: aarch64
-            runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -338,6 +335,7 @@ jobs:
           path: dist/*
 
   macos:
+    if: false # windows-only build on this fork
     strategy:
       # Each build stands alone: one failing should not cancel the rest.
       fail-fast: false
@@ -433,6 +431,7 @@ jobs:
           path: dist/*
 
   publish:
+    if: false # windows-only build on this fork
     needs: [linux, windows, macos]
     # A run by hand stops at the artifacts. GitHub sometimes has no macOS
     # runner to give ("not acquired by Runner … capacity constraints"): the
