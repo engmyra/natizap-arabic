@@ -252,6 +252,7 @@ fn targets(
                         .to_owned()
                         .into(),
                     verified: false,
+                    notes: false,
                 };
                 (local, Target::Profile(request))
             }),

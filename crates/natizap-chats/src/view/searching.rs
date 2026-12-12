@@ -2,7 +2,7 @@
 //! messages of every chat holding it, which the app hands over.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, AnyView, Context, Div, FontWeight, div, px, rgb};
+use gpui::{AnyElement, AnyView, Context, Div, Focusable as _, FontWeight, Window, div, px, rgb};
 use natizap_ui::Tr as _;
 use natizap_ui::theme::{ActiveTheme as _, Theme};
 
@@ -23,6 +23,20 @@ impl ChatListView {
     pub fn set_message_results(&mut self, results: AnyView, cx: &mut Context<Self>) {
         self.message_results = Some(results);
         cx.notify();
+    }
+
+    /// Clears the search, when its field holds the keyboard and
+    /// something is typed; says whether it did, for Escape, which
+    /// clears a search before it closes a chat tab.
+    pub fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.search.focus_handle(cx).is_focused(window)
+            || self.search.read(cx).text().is_empty()
+        {
+            return false;
+        }
+        self.search
+            .update(cx, |search, cx| search.clear(window, cx));
+        true
     }
 
     /// Tells the app what is typed, when it changed.

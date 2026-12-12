@@ -6,7 +6,14 @@
 use image::imageops;
 use image::{Rgba, RgbaImage};
 
-use super::burn::{self, Fonts};
+use super::burn::{self, Anchor, Fonts};
+
+mod erase;
+mod tone;
+
+pub(crate) use erase::erased;
+
+use tone::{adjust, border, filter_image, mosaic_stroke, straighten};
 
 /// A count of pixels as a fraction's partner: exact, pictures being far
 /// smaller than 2^24 pixels a side.
@@ -128,6 +135,23 @@ impl Area {
     }
 }
 
+/// A whole-photo filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Filter {
+    Grayscale,
+    Sepia,
+    Invert,
+}
+
+/// The shape a drag draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShapeKind {
+    Rectangle,
+    Circle,
+    Arrow,
+    Line,
+}
+
 /// One step of an edit.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Op {
@@ -135,8 +159,24 @@ pub(crate) enum Op {
     Rotate,
     /// Mirrored left to right.
     Flip,
+    /// Mirrored top to bottom.
+    FlipV,
+    /// Turned by this many degrees, the canvas grown to fit and the
+    /// corners left white.
+    Straighten(f32),
     /// Cut down to the area.
     Crop(Area),
+    /// A whole-photo filter.
+    Filter(Filter),
+    /// Brightness, contrast and saturation, each -1 to 1 with 0 leaving
+    /// the photo as it was; sharpen and blur 0 to 1.
+    Adjust {
+        brightness: f32,
+        contrast: f32,
+        saturation: f32,
+        sharpen: f32,
+        blur: f32,
+    },
     /// A line drawn by hand through `points`, `width` a fraction of the
     /// picture's shorter side, in `color` (0xRRGGBB).
     Stroke {
@@ -144,16 +184,53 @@ pub(crate) enum Op {
         color: u32,
         width: f32,
     },
+    /// A rectangle, circle, arrow or straight line dragged from `from`
+    /// to `to`, filled or only outlined (arrows and lines ignore that).
+    Shape {
+        kind: ShapeKind,
+        from: Spot,
+        to: Spot,
+        color: u32,
+        width: f32,
+        filled: bool,
+    },
+    /// The area washed in see-through `color`, as a highlighter does.
+    Highlight { area: Area, color: u32 },
     /// Words starting at `at`, centered on it from top to bottom, `size`
-    /// a fraction of the shorter side.
+    /// a fraction of the shorter side, maybe on a dark pill.
     Text {
         at: Spot,
         text: String,
         color: u32,
         size: f32,
+        pill: bool,
+    },
+    /// An emoji stamped centered at `at`, `size` a fraction of the
+    /// shorter side.
+    Stamp { at: Spot, emoji: String, size: f32 },
+    /// A numbered disc centered at `at`, `size` its diameter as a
+    /// fraction of the shorter side.
+    Marker {
+        at: Spot,
+        number: u32,
+        color: u32,
+        size: f32,
     },
     /// The area hidden behind big squares.
     Pixelate(Area),
+    /// Big squares brushed along `points`, `width` the brush's diameter
+    /// as a fraction of the shorter side.
+    MosaicStroke { points: Vec<Spot>, width: f32 },
+    /// A frame of `color` inside the edges, `width` a fraction of the
+    /// shorter side.
+    Border { color: u32, width: f32 },
+    /// Words small in one corner (0 top left, 1 top right, 2 bottom
+    /// left, 3 bottom right), `opacity` opaque.
+    Watermark {
+        text: String,
+        corner: u8,
+        opacity: f32,
+    },
 }
 
 /// How big the squares hiding part of a photo are, as a fraction of its
@@ -175,10 +252,23 @@ fn step(mut image: RgbaImage, op: &Op, fonts: &Fonts) -> RgbaImage {
     match op {
         Op::Rotate => imageops::rotate90(&image),
         Op::Flip => imageops::flip_horizontal(&image),
+        Op::FlipV => imageops::flip_vertical(&image),
+        Op::Straighten(degrees) => straighten(&image, *degrees),
         Op::Crop(area) => {
             let (x, y, w, h) = area.pixels(width, height);
             imageops::crop_imm(&image, x, y, w, h).to_image()
         }
+        Op::Filter(filter) => {
+            filter_image(&mut image, *filter);
+            image
+        }
+        Op::Adjust {
+            brightness,
+            contrast,
+            saturation,
+            sharpen,
+            blur,
+        } => adjust(&image, *brightness, *contrast, *saturation, *sharpen, *blur),
         Op::Stroke {
             points,
             color,
@@ -188,18 +278,126 @@ fn step(mut image: RgbaImage, op: &Op, fonts: &Fonts) -> RgbaImage {
             burn::stroke(&mut image, &points, *color, line * shorter);
             image
         }
+        Op::Shape {
+            kind,
+            from,
+            to,
+            color,
+            width: line,
+            filled,
+        } => {
+            let (from, to) = (at(from), at(to));
+            let rect = (
+                from.0.min(to.0),
+                from.1.min(to.1),
+                (to.0 - from.0).abs(),
+                (to.1 - from.1).abs(),
+            );
+            match kind {
+                ShapeKind::Rectangle => {
+                    burn::rect(&mut image, rect, *color, line * shorter, *filled, 1.0);
+                }
+                ShapeKind::Circle => {
+                    burn::ellipse(&mut image, rect, *color, line * shorter, *filled);
+                }
+                ShapeKind::Arrow => burn::arrow(&mut image, from, to, *color, line * shorter),
+                ShapeKind::Line => {
+                    burn::stroke(&mut image, &[from, to], *color, line * shorter);
+                }
+            }
+            image
+        }
+        Op::Highlight { area, color } => {
+            let (x, y, w, h) = area.pixels(width, height);
+            burn::rect(
+                &mut image,
+                (float(x), float(y), float(w), float(h)),
+                *color,
+                0.0,
+                true,
+                0.38,
+            );
+            image
+        }
         Op::Text {
             at: spot,
             text,
             color,
             size,
+            pill,
         } => {
-            burn::text(&mut image, at(spot), text, *color, size * shorter, fonts);
+            burn::text_styled(
+                &mut image,
+                at(spot),
+                text,
+                *color,
+                size * shorter,
+                fonts,
+                Anchor::Start,
+                *pill,
+                1.0,
+            );
+            image
+        }
+        Op::Stamp {
+            at: spot,
+            emoji,
+            size,
+        } => {
+            burn::text_styled(
+                &mut image,
+                at(spot),
+                emoji,
+                0x00ff_ffff,
+                size * shorter,
+                fonts,
+                Anchor::Center,
+                false,
+                1.0,
+            );
+            image
+        }
+        Op::Marker {
+            at: spot,
+            number,
+            color,
+            size,
+        } => {
+            burn::marker(
+                &mut image,
+                at(spot),
+                size * shorter / 2.0,
+                *color,
+                *number,
+                fonts,
+            );
             image
         }
         Op::Pixelate(area) => {
             let square = whole(SQUARE * shorter).max(4);
             pixelate(&mut image, area.pixels(width, height), square);
+            image
+        }
+        Op::MosaicStroke {
+            points,
+            width: brush,
+        } => {
+            mosaic_stroke(&mut image, points, brush * shorter);
+            image
+        }
+        Op::Border {
+            color,
+            width: frame,
+        } => {
+            border(&mut image, *color, whole(frame * shorter).max(1));
+            image
+        }
+        Op::Watermark {
+            text,
+            corner,
+            opacity,
+        } => {
+            burn::watermark(&mut image, text, *corner, *opacity, fonts);
             image
         }
     }
@@ -234,8 +432,8 @@ fn pixelate(image: &mut RgbaImage, (x, y, w, h): (u32, u32, u32, u32), square: u
 mod tests {
     use image::{Rgba, RgbaImage};
 
-    use super::{Area, Op, Spot, apply};
-    use crate::send_preview::editor::burn::Fonts;
+    use super::super::burn::Fonts;
+    use super::{Area, Filter, Op, ShapeKind, Spot, apply, erased};
 
     /// A picture whose left half is black and right half white.
     fn halves(width: u32, height: u32) -> RgbaImage {
@@ -341,6 +539,7 @@ mod tests {
             text: "HELLO".to_owned(),
             color: 0x00_00_ff,
             size: 0.3,
+            pill: false,
         }];
         let written = apply(image, &ops, &Fonts::new());
         let blue = |x0: u32, x1: u32| {
@@ -370,5 +569,89 @@ mod tests {
         let area = Area::largest(Some(1.0), 2.0);
         assert!((area.x - 0.25).abs() < 1e-6 && (area.w - 0.5).abs() < 1e-6);
         assert_eq!(Area::largest(None, 2.0), Area::WHOLE);
+    }
+    #[test]
+    fn filters_and_adjustment_change_every_pixel() {
+        let image = RgbaImage::from_pixel(10, 10, Rgba([100, 150, 200, 255]));
+        let fonts = Fonts::new();
+        let inverted = apply(image.clone(), &[Op::Filter(Filter::Invert)], &fonts);
+        assert_eq!(inverted.get_pixel(0, 0).0, [155, 105, 55, 255]);
+        let gray = apply(image.clone(), &[Op::Filter(Filter::Grayscale)], &fonts);
+        let [r, g, b, _] = gray.get_pixel(0, 0).0;
+        assert!(r == g && g == b);
+        let brighter = apply(
+            image,
+            &[Op::Adjust {
+                brightness: 0.4,
+                contrast: 0.0,
+                saturation: 0.0,
+                sharpen: 0.0,
+                blur: 0.0,
+            }],
+            &fonts,
+        );
+        assert!(brighter.get_pixel(0, 0).0[0] > 100);
+    }
+
+    #[test]
+    fn shapes_highlight_and_border_paint_where_dragged() {
+        let image = RgbaImage::from_pixel(100, 100, Rgba([255, 255, 255, 255]));
+        let fonts = Fonts::new();
+        let rect = apply(
+            image.clone(),
+            &[Op::Shape {
+                kind: ShapeKind::Rectangle,
+                from: Spot::new(0.1, 0.1),
+                to: Spot::new(0.5, 0.5),
+                color: 0xff_00_00,
+                width: 0.02,
+                filled: true,
+            }],
+            &fonts,
+        );
+        assert_eq!(rect.get_pixel(30, 30).0, [255, 0, 0, 255]);
+        assert_eq!(rect.get_pixel(90, 90).0, [255, 255, 255, 255]);
+        let washed = apply(
+            image.clone(),
+            &[Op::Highlight {
+                area: Area {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.5,
+                    h: 1.0,
+                },
+                color: 0xff_ff_00,
+            }],
+            &fonts,
+        );
+        assert!(washed.get_pixel(10, 50).0[2] < 255, "highlight tints");
+        assert_eq!(washed.get_pixel(90, 50).0, [255, 255, 255, 255]);
+        let framed = apply(
+            image,
+            &[Op::Border {
+                color: 0x00_00_00,
+                width: 0.1,
+            }],
+            &fonts,
+        );
+        assert_eq!(framed.get_pixel(2, 50).0, [0, 0, 0, 255]);
+        assert_eq!(framed.get_pixel(50, 50).0, [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn straightening_grows_the_canvas_and_the_eraser_lifts_marks() {
+        let image = RgbaImage::from_pixel(100, 50, Rgba([255, 255, 255, 255]));
+        let turned = apply(image, &[Op::Straighten(10.0)], &Fonts::new());
+        assert!(turned.width() > 100 && turned.height() > 50);
+        let ops = vec![
+            Op::Stroke {
+                points: vec![Spot::new(0.1, 0.5), Spot::new(0.9, 0.5)],
+                color: 0xff_00_00,
+                width: 0.02,
+            },
+            Op::Rotate,
+        ];
+        let left = erased(&ops, &[Spot::new(0.5, 0.5)], 0.03);
+        assert_eq!(left, vec![Op::Rotate], "the mark goes, the turn stays");
     }
 }

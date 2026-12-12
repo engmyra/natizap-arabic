@@ -4,13 +4,17 @@
 
 /// A point or a size in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) struct Vec2 {
-    pub(crate) x: f32,
-    pub(crate) y: f32,
+pub struct Vec2 {
+    /// Across, in pixels.
+    pub x: f32,
+    /// Down, in pixels.
+    pub y: f32,
 }
 
 impl Vec2 {
-    pub(crate) fn new(x: f32, y: f32) -> Self {
+    /// The point or size `x` across and `y` down.
+    #[must_use]
+    pub fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
 }
@@ -26,9 +30,11 @@ const DOUBLE_CLICK: f32 = 2.5;
 /// A photo's zoom: `scale` times the size that fits, its centre moved by
 /// `pan` from the centre of the room it shows in.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Zoom {
-    pub(crate) scale: f32,
-    pub(crate) pan: Vec2,
+pub struct Zoom {
+    /// How many times the size that fits the photo shows at.
+    pub scale: f32,
+    /// How far its centre moved from the room's centre.
+    pub pan: Vec2,
 }
 
 impl Default for Zoom {
@@ -42,18 +48,21 @@ impl Default for Zoom {
 
 impl Zoom {
     /// Whether the photo is bigger than it fits.
-    pub(crate) fn zoomed(&self) -> bool {
+    #[must_use]
+    pub fn zoomed(&self) -> bool {
         self.scale > LEAST
     }
 
     /// Zoomed by `notches` of the wheel (in when positive), keeping the
     /// spot under `pointer` (from the room's centre) under it.
-    pub(crate) fn wheel(self, notches: f32, pointer: Vec2, fit: Vec2, room: Vec2) -> Self {
+    #[must_use]
+    pub fn wheel(self, notches: f32, pointer: Vec2, fit: Vec2, room: Vec2) -> Self {
         self.zoom_to(self.scale * NOTCH.powf(notches), pointer, fit, room)
     }
 
     /// A double click: in to a closer look at `pointer`, or back to fit.
-    pub(crate) fn toggle(self, pointer: Vec2, fit: Vec2, room: Vec2) -> Self {
+    #[must_use]
+    pub fn toggle(self, pointer: Vec2, fit: Vec2, room: Vec2) -> Self {
         if self.zoomed() {
             Self::default()
         } else {
@@ -62,7 +71,8 @@ impl Zoom {
     }
 
     /// Moved by `delta`, as a drag does.
-    pub(crate) fn drag(self, delta: Vec2, fit: Vec2, room: Vec2) -> Self {
+    #[must_use]
+    pub fn drag(self, delta: Vec2, fit: Vec2, room: Vec2) -> Self {
         Self {
             pan: Vec2::new(self.pan.x + delta.x, self.pan.y + delta.y),
             ..self
@@ -102,7 +112,8 @@ impl Zoom {
     }
 
     /// Where the photo's top left corner goes in the room, and its size.
-    pub(crate) fn placed(&self, fit: Vec2, room: Vec2) -> (Vec2, Vec2) {
+    #[must_use]
+    pub fn placed(&self, fit: Vec2, room: Vec2) -> (Vec2, Vec2) {
         let shown = Vec2::new(fit.x * self.scale, fit.y * self.scale);
         let origin = Vec2::new(
             (room.x - shown.x) / 2.0 + self.pan.x,

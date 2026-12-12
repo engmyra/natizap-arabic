@@ -2,9 +2,14 @@
 
 This fork is **YAYAChats**, modified from natizap (AGPL-3.0-or-later,
 original copyright notices kept). Display name and brand icon are
-YAYAChats (`brand/yayachats-icon.svg`); internal crate names, the data
-directory (`natizap`), config files, AUMID/app_id and the executable name
-stay `natizap` so existing logins, settings and taskbar pinning survive.
+YAYAChats (`brand/yayachats-icon.svg`). On Windows the installer lays
+the executable down as `YAYAChats.exe` in `Programs\YAYAChats` (a fresh
+install; Inno reuses the previous folder on upgrade and the installer
+deletes the old `natizap.exe` there), with YAYAChats in its version
+information. Internal crate names, the Cargo binary name, the Linux and
+macOS executable name, the data directory (`natizap`), config files and
+AUMID/app_id stay `natizap` so existing logins, settings and taskbar
+pinning survive.
 
 Rules for AI agents and contributors working in this repository. They are
 binding: follow them on every change, and update this file in the same commit
@@ -72,15 +77,23 @@ Each feature crate owns its GPUI views, logic and local cache together
 share. Local data lives in the platform's per-user data directory, one
 file per owner (`session.db` for protocol keys, `chats.db` for the chat
 list, `labels.conf` for the colored labels put on chats, synced with the phone's custom lists (the built-in lists stay the phone's; sync can be turned off in the settings' Labels page, and a failed send never undoes a local change), `crm.conf` for the contact notes, tags and follow-ups kept here (a picked date, or a no-reply timer from my last outgoing message that their reply cancels; due ones ring through the `Notifier` and group in the chat list's Follow-ups filter), `messages.db` for messages, `notifications.conf` for notification
-settings and the alert words that notify even in muted chats, `focus.conf` for Do Not Disturb (by hand, its schedule and the chats let through), `calls.conf` for the call settings (ringtone, devices, volumes, the ringing card's place, the docked call's height and the floating one's width), `conversation.conf` for chat settings, `themes.conf` for the chosen theme, language, glass and motion and `themes/` for the user's own, `stickers.db` for favorite stickers, `status.db` for the last
+settings and the alert words that notify even in muted chats, `focus.conf` for Do Not Disturb (by hand, its schedule and the chats let through), `calls.conf` for the call settings (ringtone, devices, volumes, the ringing card's place, the docked call's height, the floating one's width and the small floating call window's place), `conversation.conf` for chat settings, `themes.conf` for the chosen theme, language, glass and motion and `themes/` for the user's own, `stickers.db` for favorite stickers, `status.db` for the last
 day's status updates and `media/status/` for their files, `calls.db` for
 the call history, `calendar.db` for the calendar's events and the plans
 waiting to be added, `channels.db` for the channels followed, their
 latest posts, the account's own reactions and each channel's
 automatic-download rule, `channels.conf` for whether channel media
 downloads on sight (off by default; a press always downloads, into
-the chosen download folder under the account's number and the
-channel's name, else `media/channels/`), `communities.db` for the communities and their groups, `mcp.conf` for what AI agents may do, `lock.conf` for the app lock's password (kept only as a slow hash), when it locks and how much the privacy blur hides, `tray.conf` for whether closing leaves natizap in the tray, `autodownload.conf` for the app-wide hold on automatic downloads in archived chats, `layout.conf` for the sizes the user dragged the window's parts to and the spaces the chat area holds, their panes and the chats each holds
+the chosen download folder under the account's number, the
+channel's name and the post's date, else `media/channels/`;
+chat downloads likewise land under the account's number, the
+chat's name and the message's date, and files in the older
+undated or pre-account folders keep being found where they are;
+Download all shows only while files remain, saying how many,
+and fetches them into the download folder, while Save all to…
+copies only the already-downloaded files to a folder the user
+picks — album pills, message and channel menus, the marking bar
+and the channel feed's media row all follow this), `communities.db` for the communities and their groups, `mcp.conf` for what AI agents may do, `lock.conf` for the app lock's password (kept only as a slow hash), when it locks and how much the privacy blur hides, `tray.conf` for whether closing leaves natizap in the tray, `autodownload.conf` for the app-wide hold on automatic downloads in archived chats, `layout.conf` for the sizes the user dragged the window's parts to, whether the chat list is hidden and the spaces the chat area holds, their panes and the chats each holds
 as tabs, `backup.conf` for where and how often backups go, `models/` for the speech model voice notes are transcribed, dictation written down and calls captioned with, the models photos are read with for search and the ones messages are translated with (each downloaded
 once, when the user agrees), `dictionaries/` for the spelling
 dictionaries the system lacks and `spelling.txt` for the words the user
@@ -137,10 +150,24 @@ a chat left with unsent text says so. A right click on a chat in the list
 archives, mutes, pins, marks it read or blocks through `ChatList`
 itself; its submenus (download files automatically, labels and their
 edit picker, snooze) fly out beside the menu, which stays showing,
-flipping to its left when the window has no room on the right, and
-Escape or a press outside both panels closes them; clearing or deleting it emits `ChatForgotten`, which the binary
+flipping to its left when the window has no room on the right; a
+flyout (every `natizap-ui` `Menu` flyout, the channels' included)
+hides shortly after the pointer leaves both its parent entry and the
+flyout panel — a short grace lets a diagonal move into the flyout
+land, hovering another parent swaps to it, and a row opening no
+submenu or leaving the menu counts as away — while Escape or a press
+outside both panels closes them; clearing or deleting it emits `ChatForgotten`, which the binary
 answers with `MessageLog::forget`, closing the chat if it was open. Photos and videos open in the
-conversation's carousel; when it lands on a video, `ConversationView` emits
+conversation's carousel, whose bar and right-click menu (and a photo
+message's menu) offer Edit and Edit and resend: `natizap-ui`'s photo
+editor (crop, rotate/flip/straighten, filters and adjustment sliders,
+pen, shapes, highlight, text, emoji stamps, numbered markers, mosaic,
+eraser, eyedropper, border, watermark, export size/format/quality,
+undo/redo/reset over every step) over the window, then a preview bar
+to send the edited copy as a new photo through the attach preview,
+save it as `yayachats-edited-<date>` or copy it, the original
+untouched; Edit and resend skips the bar straight to the attach
+preview; when it lands on a video, `ConversationView` emits
 `PlayRequested`, which the binary answers with a `PlayerView` handed back
 through `ConversationView::show_player`. Voice notes and audio files play
 inside their bubble; both players share `natizap-playback`. A sticker
@@ -152,12 +179,19 @@ single click waits a beat to tell the two apart. `MessageLog`
 also emits `ForwardRequested`, which the binary answers with the chats'
 `ChatPicker`, handing the chosen chats back to `MessageLog::forward`. The
 conversation emits `ProfileRequested` from its header, which the binary
-answers by showing the contacts' `ProfilePanel` beside it. The panel emits
-`TileOpened`, `MediaRequested` and `StarredRequested`, which the binary
+answers by showing the contacts' `ProfilePanel` beside it; its tag button
+and tag chips beside the call buttons ask with `notes` set, so the panel
+opens on the contact's notes and tags at its top, ready to edit, and the
+binary tells each pane on every draw what tags its header shows and
+whether anything is kept (`ConversationView::set_header_notes`, from the
+chat list's book; groups, channels and your own chat show no button).
+The panel emits `TileOpened`, `MediaRequested` and `StarredRequested`, which the binary
 answers with `ConversationView::show_tile`, `ConversationView::browse_media`
 and `ConversationView::browse_starred`. A group's profile runs the group
 for its admins (name, description, picture, members, rules, invite link,
-join requests, and group tools: member list CSV, inactive members by the
+join requests, and group tools: member list CSV (name, number as
+`+` and digits, admin, saved contact, joined blank; all, saved-only
+or unsaved-only, and copying the numbers), inactive members by the
 history on this computer only, and adding members in bulk one by one from
 pasted numbers; non-admins see why those are not theirs) and lets anyone leave; its `MembersAddRequested` the binary
 answers with the chats' `ChatPicker::people`, handing the people chosen
@@ -178,7 +212,13 @@ kept in `messages.db`; `MessageLog` emits `ReminderDue` when it comes,
 which the binary hands to the same account's `Notifier::remind`. Scheduled messages and
 reminders repeat daily, weekly or monthly when asked, skipping missed
 occurrences, and the chat settings list them all to edit or cancel. The
-chat list emits `QueryChanged` as its search field is typed in; the binary
+chat list's header row holds its search field narrowed beside hide and
+new-chat buttons: `HideChatsRequested` hides the list, the chat area
+taking its room, with a slim strip beside the rail whose button shows it
+again (kept in `layout.conf`; the rail's other places and your own
+profile still show in the side column), and `NewChatRequested` opens the
+same switcher as Ctrl+N. The chat list emits `QueryChanged` as its search
+field is typed in; the binary
 hands it the messages' `MessageSearch` through
 `ChatListView::set_message_results`, passes the query on, and answers its
 `SearchHitOpened` with `ConversationView::go_to`. The
@@ -190,9 +230,12 @@ the notifications' `NotificationSettings` and `FocusSettings`, the messages'
 paused and failed attachments, pausing stops one and resuming restarts
 the file, as WhatsApp serves whole files only) and `StorageSettings`
 (what downloaded attachments take per chat and type, the largest files,
-duplicates and cleaning up old media; deleting a file clears its
-recorded path so the message can be downloaded again, and locked chats
-and view-once media are counted but never swept), the calls' `CallSettings`, the channels' `ChannelSettings`, the accounts'
+duplicates and cleaning up old media; every deletion asks first with
+the count, size and what goes, and reports what went and what could
+not; deleting a file clears its recorded path and remembers the
+message as forgotten, so it can be downloaded again when asked for
+but never downloads again on its own, and locked chats and view-once
+media are counted but never swept), the calls' `CallSettings`, the channels' `ChannelSettings`, the accounts'
 `AccountSettings`, the agents' `AgentSettings`, the backups'
 `BackupSettings` and the lock's `LockSettings`, and
 your avatar opens the contacts' `OwnProfile` in place of the chat list,
@@ -217,7 +260,12 @@ over the corner, and places the call as `CallDesk::layout` arranges it: the
 the chat's area, or the `VideoPanel` floating over the window; the bar's
 `CallChatRequested` opens the call's chat, and the bar's, the stage's and
 the panel's `CallPoppedOut` open a `CallWindow`, the call in a window of
-its own. While `CallDesk::full_screen` holds, the binary makes the
+its own. While an answered call is under way and the main window is
+minimized or closed to the tray, the `Shell` shows the calls'
+`CallMiniWindow`, a small always-on-top window with who, how long and
+the mute, speaker, camera and hang-up controls; a click on it brings
+the main window back, dragging it moves it, and where it rests is kept
+in `calls.conf`. While `CallDesk::full_screen` holds, the binary makes the
 window fill the screen with the stage alone; Escape gives it back. The
 binary also draws the desk's `SharePicker`, the dialog asking what to
 share where the desktop has none of its own. The stage and the panel
@@ -242,6 +290,19 @@ coming up with that person (`ProfilePanel::set_upcoming`). A plan is only
 ever suggested: nothing enters the calendar until the user adds it. The
 rail's Channels button shows the channels' `ChannelsPane` beside and
 their `ChannelFeed` in the chat's area, both reading the `ChannelBook`;
+a right click on a channel's name in the list opens its menu, its
+automatic-download rule a ticked submenu flying out beside it as a
+chat's does, and a right click on a post offers react (its own
+flyout), forward (through the chats' picker, by `PostForwardRequested`
+answered with `MessageLog::forward_request`), download, save as and
+copy text or the channel's link; a channel photo or video opens in
+the feed's own viewer over the window, where a photo's Edit opens the
+same editor with save/copy on its preview bar (no send: a channel
+cannot be posted to from here), the chat carousel's bar,
+stage, strip and zoom (the zoom geometry is `natizap-ui`'s `Zoom`,
+shared by both) walking the channel's media, its videos played by a
+`PlayerView` the binary hands back on `ChannelPlayRequested`, as a
+status's are;
 its Communities button shows the groups' `CommunitiesPane`, whose
 `CommunityGroupOpened` opens that group's chat, and the binary tells the
 `CommunityBook` which group chats the account is in
@@ -275,8 +336,8 @@ With no chat open, the binary shows its own empty state for the place
 the rail shows (`natizap-ui`'s `empty_state`) instead of the
 conversation. The `ThemeBook` emits `ThemeChosen`, which the binary
 passes to the `Tray` (`Tray::set_theme`) and, on Linux, to the
-`Launcher`, so natizap's icon (`natizap-ui`'s `app_icon`) follows the
-theme in the tray and in the dock.
+`Launcher`; the icon (`natizap-ui`'s `app_icon`) is the brand icon in
+both, not recoloured by the theme.
 
 `natizap mcp` makes natizap an MCP server for AI agents: it relays its
 standard input and output (`natizap_mcp::relay`) to the natizap already
@@ -427,7 +488,7 @@ organizing rule of the codebase.
 | `natizap-ui`       | shared  | Theme, fonts, icons, window frame and the component library. |
 | `natizap-themes`   | feature | Native and user-made themes, the one in use, and their editor. |
 | `natizap-tray`     | feature | The tray icon that reopens or quits natizap.             |
-| `natizap-launcher` | feature | The Linux desktop entry giving the dock the theme's icon. |
+| `natizap-launcher` | feature | The Linux desktop entry giving the dock the brand icon. |
 | `natizap-update`   | feature | Finds, downloads and installs new releases from GitHub.   |
 | `natizap-mcp`      | feature | MCP server: agents list chats and contacts, read, search and send messages. |
 | `natizap-calendar` | feature | Calendar: plans agreed in chats, detected locally by rules, and events. |
@@ -436,7 +497,7 @@ organizing rule of the codebase.
 | `natizap-backup`   | feature | Encrypted backups of the local data, scheduled, and restoring one. |
 | `natizap-accounts` | feature | Several accounts at once: their folders, switching, adding, removing. |
 | `natizap-lock`     | feature | The app lock: a password before natizap and the locked chats show. |
-| `natizap-layout`   | feature | The sizes of the window's parts, dragged by their edges and kept. |
+| `natizap-layout`   | feature | The sizes of the window's parts and the hidden chat list, kept. |
 
 Keep this table current when a crate is added, renamed or removed.
 

@@ -268,90 +268,65 @@ pub(super) fn album_bubble(
                 )
             })
     };
-    // What is not here yet, and how far what is downloading got: a
-    // compact glass pill in the corner away from the time, shown
+    // What is not here yet, and how far what is downloading got:
+    // compact glass pills in the corner away from the time, shown
     // while the pointer is over the bubble (and while a download
-    // runs, for its progress). Once every picture is here it stays
-    // as Save all, copying the files on disk into a chosen folder
-    // without fetching them again.
+    // runs, for its progress). Download all shows only while a
+    // picture is missing, saying how many remain, and fetches them
+    // into the download folder; Save all to… shows only for the
+    // pictures already downloaded, copying those into a folder the
+    // user picks. Once every picture is here, only Save all to…
+    // remains.
     let remaining = pictures.iter().filter(|media| !on_disk(media)).count();
+    let here = pictures.len() - remaining;
     let (received, size) = pictures
         .iter()
         .filter_map(|media| shown.download(media))
         .fold((0u64, 0u64), |(received, size), download| {
             (received + download.received, size + download.size)
         });
-    let download_all = Some({
-        let (view, bubble) = (view.clone(), bubble.clone());
-        let label = if size > 0 {
-            format!("{}%", received.min(size) * 100 / size)
-        } else if remaining > 0 {
-            remaining.to_string()
-        } else {
-            pictures.len().to_string()
-        };
-        div()
-            .id(if remaining > 0 {
-                "album-download-all"
-            } else {
-                "album-save-all"
-            })
-            .absolute()
-            .top(px(CAPSULE_INSET))
-            .right(px(CAPSULE_INSET))
-            .h(px(DOWNLOAD_DISC))
-            .px(px(9.0))
-            .flex()
-            .items_center()
-            .gap_1()
-            .rounded_full()
-            .bg(theme.scrim)
-            .map(|pill| theme.glass_low(pill))
-            .cursor_pointer()
-            .when(size == 0, |pill| {
-                pill.invisible().group_hover("bubble", Styled::visible)
-            })
-            .hover(|pill| pill.bg(rgb(theme.raised)))
-            .tooltip(Tooltip::text(cx.tr(if remaining > 0 {
-                "Download all"
-            } else {
-                "Save all…"
-            })))
-            .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
-                if event.click_count >= 2 {
-                    cx.stop_propagation();
-                }
-            })
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let _ = view.update(cx, |view, cx| {
-                    if remaining > 0 {
-                        view.download_album(&bubble, cx);
-                    } else {
-                        view.save_album(&bubble, cx);
-                    }
-                });
-            })
-            .child(
-                svg()
-                    .path(
-                        if remaining > 0 {
-                            Icon::Download
-                        } else {
-                            Icon::Archive
-                        }
-                        .path(),
-                    )
-                    .size(px(15.0))
-                    .text_color(rgb(theme.text)),
-            )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(rgb(theme.text))
-                    .child(label),
-            )
-    });
+    let pills = div()
+        .absolute()
+        .top(px(CAPSULE_INSET))
+        .right(px(CAPSULE_INSET))
+        .flex()
+        .gap_1()
+        .when(remaining > 0, |pills| {
+            pills.child(album_pill(
+                "album-download-all",
+                Icon::Download,
+                if size > 0 {
+                    format!("{}%", received.min(size) * 100 / size)
+                } else {
+                    remaining.to_string()
+                },
+                natizap_ui::fill(
+                    cx.tr("Download all ({count} remaining) to download folder"),
+                    &[("count", &remaining.to_string())],
+                ),
+                size > 0,
+                true,
+                bubble,
+                view,
+                theme,
+            ))
+        })
+        .when(here > 0, |pills| {
+            pills.child(album_pill(
+                "album-save-all",
+                Icon::Archive,
+                here.to_string(),
+                natizap_ui::fill(
+                    cx.tr("Save all ({count} downloaded) to…"),
+                    &[("count", &here.to_string())],
+                ),
+                false,
+                false,
+                bubble,
+                view,
+                theme,
+            ))
+        });
     let album = div()
         .relative()
         .w(px(mosaic::WIDTH))
@@ -364,8 +339,72 @@ pub(super) fn album_bubble(
                 .enumerate()
                 .map(|(index, (place, media))| tile(index, *place, media)),
         )
-        .children(download_all);
+        .child(pills);
     framed(bubble, album, mosaic::WIDTH, meta, view, focus, cx)
+}
+
+/// One of an album's corner pills: Download all for what remains,
+/// or Save all to… for what is already downloaded. Shown on hover,
+/// or always while a download runs and it carries the progress.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a pill is its id, icon, label, tooltip and action"
+)]
+fn album_pill(
+    id: &'static str,
+    icon: Icon,
+    label: String,
+    tooltip: String,
+    always: bool,
+    download: bool,
+    bubble: &Bubble,
+    view: &WeakEntity<ConversationView>,
+    theme: Theme,
+) -> Stateful<Div> {
+    let (view, bubble) = (view.clone(), bubble.clone());
+    div()
+        .id(id)
+        .h(px(DOWNLOAD_DISC))
+        .px(px(9.0))
+        .flex()
+        .items_center()
+        .gap_1()
+        .rounded_full()
+        .bg(theme.scrim)
+        .map(|pill| theme.glass_low(pill))
+        .cursor_pointer()
+        .when(!always, |pill| {
+            pill.invisible().group_hover("bubble", Styled::visible)
+        })
+        .hover(|pill| pill.bg(rgb(theme.raised)))
+        .tooltip(Tooltip::text(tooltip))
+        .on_mouse_down(gpui::MouseButton::Left, |event, _, cx| {
+            if event.click_count >= 2 {
+                cx.stop_propagation();
+            }
+        })
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let _ = view.update(cx, |view, cx| {
+                if download {
+                    view.download_album(&bubble, cx);
+                } else {
+                    view.save_downloaded_album(&bubble, cx);
+                }
+            });
+        })
+        .child(
+            svg()
+                .path(icon.path())
+                .size(px(15.0))
+                .text_color(rgb(theme.text)),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(rgb(theme.text))
+                .child(label),
+        )
 }
 
 /// Which of a bubble's edges a picture filling it touches, and so which

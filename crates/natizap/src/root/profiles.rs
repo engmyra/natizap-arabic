@@ -10,7 +10,7 @@ use natizap_contacts::{
     ContactNotesExportRequested, ContactTag, DisappearingChosen, MediaRequested, MuteToggled,
     PersonOpened, ProfileClosed, ProfilePanel, StarredRequested, Tile, TileOpened,
 };
-use natizap_messages::{ConversationView, OpenChat, ProfileRequested};
+use natizap_messages::{ConversationView, HeaderNotes, HeaderTag, OpenChat, ProfileRequested};
 use natizap_protocol::ChatId;
 
 use super::Root;
@@ -33,6 +33,7 @@ impl Root {
                     &request.seen_as,
                     request.title,
                     request.verified,
+                    request.notes,
                     window,
                     cx,
                 );
@@ -42,13 +43,18 @@ impl Root {
     }
 
     /// Shows `chat`'s profile beside the conversation, named `title` until
-    /// it loads.
+    /// it loads, opened on its notes and tags when `notes` asks.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the profile's whole face, handed over in one place"
+    )]
     fn show_profile(
         &mut self,
         chat: &ChatId,
         seen_as: &ChatId,
         title: SharedString,
         verified: bool,
+        notes: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -79,6 +85,7 @@ impl Root {
                     &opened.seen_as,
                     opened.title,
                     false,
+                    false,
                     window,
                     cx,
                 );
@@ -93,9 +100,49 @@ impl Root {
         let names = Arc::clone(self.chats.read(cx).names());
         panel.update(cx, |panel, cx| panel.set_names(names, cx));
         self.fill_profile(&panel, chat, seen_as, title, cx);
+        if notes {
+            panel.update(cx, |panel, cx| panel.open_notes(window, cx));
+        }
         self.profile = Some(panel);
         self.show_upcoming(cx);
         cx.notify();
+    }
+
+    /// Tells every pane's conversation what its header shows of the
+    /// contact's notes: their tags and whether anything is kept, read
+    /// from the chat list's book. Told on every draw, as the blur is:
+    /// a chat opening or notes saved in the profile land here without
+    /// another wire. A group, a channel and your own chat keep no
+    /// notes, so their headers show no tag button.
+    pub(super) fn tell_header_notes(&self, cx: &mut Context<Self>) {
+        for (pane, view) in self.numbered_pane_views() {
+            let notes = self
+                .messages
+                .read(cx)
+                .open_chat(pane)
+                .filter(|chat| {
+                    chat.id.is_conversation() && !self.protocol.read(cx).is_own(&chat.id)
+                })
+                .map(|chat| {
+                    let entry = self.chats.read(cx).crm_entry(&chat.addresses);
+                    HeaderNotes {
+                        kept: entry.as_ref().is_some_and(|entry| !entry.is_empty()),
+                        tags: entry
+                            .map(|entry| {
+                                entry
+                                    .tags
+                                    .into_iter()
+                                    .map(|tag| HeaderTag {
+                                        name: tag.name,
+                                        color: tag.color,
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    }
+                });
+            view.update(cx, |view, cx| view.set_header_notes(notes, cx));
+        }
     }
 
     /// Opens the chat with `address`, even one not in the list yet, named

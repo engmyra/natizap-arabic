@@ -275,12 +275,13 @@ impl ConversationView {
         let theme = *cx.theme();
         let marked = self.marked(cx);
         let any_text = marked.iter().any(|bubble| text_of(bubble).is_some());
-        let any_download = marked
+        let remaining = marked
             .iter()
             .flat_map(|bubble| bubble.media.iter().chain(&bubble.album))
-            .any(|media| {
+            .filter(|media| {
                 !media.fetch.view_once && media.file.as_deref().is_none_or(|file| !file.exists())
-            });
+            })
+            .count();
         let loaded = self
             .log
             .read(cx)
@@ -288,7 +289,7 @@ impl ConversationView {
             .iter()
             .filter(|item| matches!(item, Item::Bubble(_)))
             .count();
-        let action = |id: &'static str, icon: Icon, tip: &'static str| {
+        let action = |id: &'static str, icon: Icon, tip: SharedString| {
             Button::new(id)
                 .icon(icon)
                 .variant(ButtonVariant::Ghost)
@@ -307,11 +308,11 @@ impl ConversationView {
                 .border_t_1()
                 .border_color(rgb(theme.line))
                 .child(
-                    action("marking-close", Icon::Close, cx.tr("Cancel")).on_click(cx.listener(
-                        |this, _, _, cx| {
+                    action("marking-close", Icon::Close, cx.tr("Cancel").into()).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.end_marking(cx);
-                        },
-                    )),
+                        }),
+                    ),
                 )
                 .child(
                     div()
@@ -345,33 +346,45 @@ impl ConversationView {
                 })
                 .when(any_text, |bar| {
                     bar.child(
-                        action("marking-copy", Icon::Copy, cx.tr("Copy"))
+                        action("marking-copy", Icon::Copy, cx.tr("Copy").into())
                             .on_click(cx.listener(|this, _, _, cx| this.copy_marked(cx))),
                     )
                 })
                 .when(!marked.is_empty(), |bar| {
                     bar.child(
-                        action("marking-star", Icon::Star, cx.tr("Star"))
+                        action("marking-star", Icon::Star, cx.tr("Star").into())
                             .on_click(cx.listener(|this, _, _, cx| this.star_marked(cx))),
                     )
                 })
-                .when(any_download, |bar| {
+                .when(remaining > 0, |bar| {
                     bar.child(
-                        action("marking-download", Icon::Download, cx.tr("Download all"))
-                            .on_click(cx.listener(|this, _, _, cx| this.download_marked(cx))),
+                        action(
+                            "marking-download",
+                            Icon::Download,
+                            fill(
+                                cx.tr("Download all ({count} remaining) to download folder"),
+                                &[("count", &remaining.to_string())],
+                            )
+                            .into(),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.download_marked(cx))),
                     )
                 })
                 .when(!marked.is_empty(), |bar| {
                     bar.child(
-                        action("marking-forward", Icon::Forward, cx.tr("Forward"))
+                        action("marking-forward", Icon::Forward, cx.tr("Forward").into())
                             .on_click(cx.listener(|this, _, _, cx| this.forward_marked(cx))),
                     )
                     .child(
-                        action("marking-export", Icon::Archive, cx.tr("Export selected"))
-                            .on_click(cx.listener(|this, _, _, cx| this.export_marked(cx))),
+                        action(
+                            "marking-export",
+                            Icon::Archive,
+                            cx.tr("Export selected").into(),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.export_marked(cx))),
                     )
                     .child(
-                        action("marking-delete", Icon::Trash, cx.tr("Delete")).on_click(
+                        action("marking-delete", Icon::Trash, cx.tr("Delete").into()).on_click(
                             cx.listener(|this, _, _, cx| {
                                 if let Some(marking) = this.marking.as_mut() {
                                     marking.deleting = true;

@@ -8,7 +8,10 @@ use natizap_session::SessionState;
 use natizap_ui::Tr as _;
 use natizap_ui::motion::slide_in;
 use natizap_ui::theme::{ActiveTheme as _, Theme};
-use natizap_ui::{Alert, AlertTone, RAIL_WIDTH, Rail, TITLE_STRIP_HEIGHT, window_buttons_room};
+use natizap_ui::{
+    Alert, AlertTone, Button, ButtonVariant, Icon, RAIL_WIDTH, Rail, TITLE_STRIP_HEIGHT,
+    window_buttons_room,
+};
 
 use natizap_layout::Part;
 use natizap_ui::Resizing;
@@ -25,6 +28,10 @@ const SHEET_RADIUS: f32 = 26.0;
 /// The narrowest a conversation gets with a profile beside it; narrower
 /// windows show the profile over it.
 const LEAST_CONVERSATION: f32 = 420.0;
+/// The slim strip left where a hidden chat list was, holding the
+/// button that shows it again, and the room it takes with its gap.
+const HIDDEN_STRIP_WIDTH: f32 = 40.0;
+const HIDDEN_STRIP_ROOM: f32 = HIDDEN_STRIP_WIDTH + 8.0;
 
 impl Root {
     /// The chat's area: the conversation, with the call under way over it
@@ -127,9 +134,18 @@ impl Root {
         // Chats side by side take the side column's room when the window
         // is too narrow for the column and two of them.
         let split = self.panes.is_split();
+        // A chat list the user hid leaves its room to the chat area,
+        // keeping only the strip that shows it again.
+        let hidden = self.chat_list_hidden(cx);
         let side_width = self.width_of(Part::Side, cx);
-        let roomy = f32::from(width) - RAIL_WIDTH - side_width >= 2.0 * LEAST_CONVERSATION;
-        let side_shown = mode != SideMode::Drawer && (!split || roomy);
+        let side_room = if hidden {
+            HIDDEN_STRIP_ROOM
+        } else {
+            side_width
+        };
+        let roomy = f32::from(width) - RAIL_WIDTH - side_room >= 2.0 * LEAST_CONVERSATION;
+        let side_shown = !hidden && mode != SideMode::Drawer && (!split || roomy);
+        let show_strip = hidden.then(|| self.hidden_strip(theme, cx));
         let drawer = self.drawer(theme, cx);
         // While a call is under way its bar floats over the chats
         // column; the column moves down clear of it, so the bar never
@@ -176,6 +192,7 @@ impl Root {
                     row.child(handle_room())
                 }
             })
+            .children(show_strip)
             .child(
                 // The title strip takes a row of its own over the chat
                 // area, in the theme's colour: floating it over the
@@ -271,6 +288,39 @@ impl Root {
         )
     }
 
+    /// The slim strip standing where the hidden chat list was, beside
+    /// the rail: its one button shows the list again, so hiding it
+    /// never strands the way back.
+    fn hidden_strip(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
+        div()
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .pt_3()
+            .pr_2()
+            .child(
+                sheet(theme)
+                    .w(px(HIDDEN_STRIP_WIDTH))
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .pt_2()
+                    .child(
+                        Button::new("show-chat-list")
+                            .icon(Icon::Sidebar)
+                            .variant(ButtonVariant::Ghost)
+                            .round()
+                            .tooltip(cx.tr("Show chat list"))
+                            .on_click(cx.listener(|root, _, _, cx| {
+                                root.set_chat_list_hidden(false, cx);
+                            })),
+                    ),
+            )
+    }
+
     /// The side column: the chat list, or the place the rail shows, or
     /// the account's own profile over them.
     fn side_sheet(&self, width: f32, theme: Theme) -> Div {
@@ -306,9 +356,14 @@ impl Root {
         let profile = self.profile.clone()?;
         let id = SharedString::from(format!("profile-{}", profile.entity_id()));
         let wide = self.width_of(Part::Profile, cx);
+        // A hidden chat list takes only its strip's room.
+        let side_room = if self.chat_list_hidden(cx) {
+            HIDDEN_STRIP_ROOM
+        } else {
+            self.width_of(Part::Side, cx)
+        };
         let beside = self.arrangement.mode == SideMode::Open
-            && f32::from(width) - RAIL_WIDTH - self.width_of(Part::Side, cx) - wide
-                >= LEAST_CONVERSATION;
+            && f32::from(width) - RAIL_WIDTH - side_room - wide >= LEAST_CONVERSATION;
         let panel = slide_in(id, div().size_full().child(profile), 24.0);
         Some(if beside {
             let sheet = sheet(theme).w(px(wide)).h_full().flex_none().child(panel);

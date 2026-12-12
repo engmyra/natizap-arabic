@@ -1,14 +1,14 @@
-//! natizap's entry in the Linux desktop's launcher, which gives the dock,
-//! the app grid and the window switcher their icon: it draws the icon in
-//! the theme in use.
+//! YAYAChats' entry in the Linux desktop's launcher, which gives the
+//! dock, the app grid and the window switcher their icon.
 //!
 //! Desktops take a running app's icon from the desktop entry named after
 //! its app id, not from the window, and GNOME offers no way for a window to
-//! set its own. So natizap writes its entry into the user's applications
-//! folder, which shadows the one its package installs, pointing at an
-//! icon drawn in the theme's colours. Each theme's icon has its own file:
-//! desktops cache icons by path, and a new path is what makes them draw
-//! the new one at once.
+//! set its own. So YAYAChats writes its entry into the user's applications
+//! folder, which shadows the one its package installs, pointing at the
+//! brand icon. The icon's file is named for the brand, not for a theme:
+//! the pre-rename files (`natizap-<theme>.png`) hold the old icon, and
+//! desktops cache icons by path, so pointing at a new path is what makes
+//! them draw the new one at once; the old files are deleted.
 
 use std::path::{Path, PathBuf};
 
@@ -72,8 +72,8 @@ impl Launcher {
         })
     }
 
-    /// Shows natizap's icon drawn in `theme` in the launcher, off the UI
-    /// thread.
+    /// Shows the brand icon in the launcher, off the UI thread. The
+    /// theme is kept for the caller; the brand icon is not recoloured.
     pub fn show(&self, theme: Theme, cx: &App) {
         let launcher = self.clone();
         cx.background_spawn(async move {
@@ -85,10 +85,7 @@ impl Launcher {
     }
 
     fn write(&self, theme: Theme) -> Result<(), LauncherError> {
-        let icon = self.icons.join(format!(
-            "natizap-{:06x}-{:06x}.png",
-            theme.deep, theme.accent
-        ));
+        let icon = self.icons.join("yayachats.png");
         if !icon.exists() {
             create_dir(&self.icons)?;
             let staged = icon.with_extension("png.part");
@@ -119,8 +116,8 @@ impl Launcher {
         Ok(())
     }
 
-    /// Deletes the icons drawn for other themes, now that the entry no
-    /// longer points at them.
+    /// Deletes the icons drawn before the brand icon, now that the
+    /// entry no longer points at them.
     fn forget_other_icons(&self, kept: &Path) {
         let Ok(entries) = std::fs::read_dir(&self.icons) else {
             return;
@@ -130,7 +127,9 @@ impl Launcher {
                 && path
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("natizap-"));
+                    .is_some_and(|name| {
+                        name.starts_with("natizap-") || name.starts_with("yayachats-")
+                    });
             if drawn
                 && path != kept
                 && let Err(error) = std::fs::remove_file(&path)
@@ -239,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn points_the_entry_at_an_icon_in_the_theme() -> Outcome {
+    fn points_the_entry_at_the_brand_icon() -> Outcome {
         let dir = scratch("theme");
         let launcher = launcher(&dir);
         let (first, second) = (NATIVE[0].1, NATIVE[1].1);
@@ -249,11 +248,17 @@ mod tests {
         assert_eq!(drawn.dimensions(), (SIDE, SIDE));
         assert_eq!(drawn.into_raw(), app_icon(first, SIDE));
 
+        // A theme change redraws the same brand icon at the same path:
+        // it is not recoloured, and the pre-rename theme files are gone.
+        std::fs::write(dir.join("icons/natizap-000000-ffffff.png"), b"old")?;
         launcher.write(second)?;
         let second_icon = icon_line(&dir)?;
-        assert_ne!(first_icon, second_icon, "a new theme needs a new path");
+        assert_eq!(first_icon, second_icon);
         assert!(second_icon.exists());
-        assert!(!first_icon.exists(), "the old icon goes");
+        assert!(
+            !dir.join("icons/natizap-000000-ffffff.png").exists(),
+            "the old icon goes"
+        );
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

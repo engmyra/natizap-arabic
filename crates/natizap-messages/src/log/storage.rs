@@ -9,7 +9,7 @@ use natizap_protocol::ChatId;
 
 use super::{Input, MessageLog};
 use crate::message::MessageChange;
-use crate::storage::{self, DuplicateGroup, ScanRoots, StorageReport, StoredFile};
+use crate::storage::{self, DeleteOutcome, DuplicateGroup, ScanRoots, StorageReport, StoredFile};
 
 impl MessageLog {
     /// What downloaded attachments take, scanned off the UI thread.
@@ -41,30 +41,38 @@ impl MessageLog {
     }
 
     /// Deletes `files` off the UI thread and clears every recorded
-    /// path to them, so their messages can be downloaded again;
-    /// they do not download on their own after this, as one the
-    /// user stopped does not. Returns how many went and what that
-    /// freed.
+    /// path to the ones that went, so their messages show as not
+    /// downloaded; they do not download on their own after this, in
+    /// this run or a later one (the store remembers them as
+    /// forgotten), only when asked for in their chat. A file that
+    /// could not be deleted keeps its recorded path, so no second
+    /// copy is downloaded beside it. Returns what the deletion did.
     pub(crate) fn delete_stored(
         &mut self,
         files: Vec<StoredFile>,
         cx: &mut Context<Self>,
-    ) -> Task<(usize, u64)> {
+    ) -> Task<DeleteOutcome> {
         for file in &files {
             if let Some(id) = &file.message_id {
                 self.stopped.insert(id.clone());
+                // A queued download of the same message would only
+                // put the file back; take it out of the queue.
+                self.background
+                    .waiting
+                    .retain(|waiting| waiting.message_id != *id);
             }
         }
-        let paths: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
         let deleting = cx.background_spawn(async move { storage::delete_files(&files) });
         let inputs = self.inputs.clone();
         cx.spawn(async move |log, cx| {
-            let deleted = deleting.await;
-            for path in paths {
-                let _ = inputs.try_send(Input::from(MessageChange::MediaForgotten { file: path }));
+            let outcome = deleting.await;
+            for path in &outcome.removed {
+                let _ = inputs.try_send(Input::from(MessageChange::MediaForgotten {
+                    file: path.clone(),
+                }));
             }
             let _ = log.update(cx, |_, cx| cx.notify());
-            deleted
+            outcome
         })
     }
 }

@@ -45,8 +45,8 @@ impl TrayTab {
 /// closed so it opens where the user left it.
 #[derive(Debug, Default)]
 pub(super) struct Tray {
-    open: bool,
-    tab: TrayTab,
+    pub(super) open: bool,
+    pub(super) tab: TrayTab,
 }
 
 impl Tray {

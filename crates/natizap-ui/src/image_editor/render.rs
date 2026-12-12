@@ -3,17 +3,19 @@
 
 use std::sync::Arc;
 
+use crate::theme::ActiveTheme as _;
+use crate::{Button, ButtonVariant, Icon, Tr as _};
 use gpui::prelude::*;
 use gpui::{
     Bounds, Context, Corners, Div, FontWeight, Hsla, KeyDownEvent, MouseButton, PathBuilder,
     Pixels, Window, canvas, div, fill, point, px, rgb, rgba, size,
 };
-use natizap_ui::theme::ActiveTheme as _;
-use natizap_ui::{Button, ButtonSize, ButtonVariant, Icon, Tr as _};
 
-use super::edit::{Area, Spot};
-use super::{Drag, INKS, ImageEditor, Placed, Ratio, Tool, Weight};
-use crate::keys::{RedoEdit, UndoEdit};
+use super::edit::{Area, ShapeKind, Spot};
+use super::{Drag, ImageEditor, Placed, Tool};
+use super::{RedoEdit, UndoEdit};
+
+mod panels;
 
 /// What is outside the crop is dimmed this much.
 const OUTSIDE_CROP: u32 = 0x00_00_00_99;
@@ -103,6 +105,16 @@ impl ImageEditor {
                 ),
             )
             .child(
+                div().opacity(faded(self.can_undo())).child(
+                    Button::new("reset-edit")
+                        .icon(Icon::Clear)
+                        .variant(ButtonVariant::Ghost)
+                        .round()
+                        .tooltip(cx.tr("Reset"))
+                        .on_click(cx.listener(|this, _, _, cx| this.reset(cx))),
+                ),
+            )
+            .child(
                 Button::new("finish-edit")
                     .label(if self.saving.is_some() {
                         cx.tr("Saving…").to_owned()
@@ -179,16 +191,38 @@ impl ImageEditor {
     /// What the overlay draws this frame, copied out of the editor.
     fn overlay(&self) -> Overlay {
         let line = match &self.drag {
-            Some(Drag::Line(points)) => Some((points.clone(), INKS[self.ink], self.weight.line())),
+            Some(Drag::Line(points)) => Some((points.clone(), self.color, self.weight.line())),
+            Some(Drag::Mosaic(points)) => {
+                Some((points.clone(), 0x00ff_ffff, self.weight.line() * 6.0))
+            }
+            Some(Drag::Erase(points)) => {
+                Some((points.clone(), 0x00ff_ffff, self.weight.line() * 3.0))
+            }
+            Some(Drag::Shape { from, to })
+                if matches!(self.shape, ShapeKind::Arrow | ShapeKind::Line)
+                    && self.tool == Tool::Shape =>
+            {
+                Some((vec![*from, *to], self.color, self.weight.line()))
+            }
             _ => None,
         };
         let hiding = match &self.drag {
             Some(Drag::Hide { from, to }) => Some(Area::spanning(*from, *to, None, self.aspect)),
             _ => None,
         };
+        let shape = match &self.drag {
+            Some(Drag::Shape { from, to }) => Some((
+                Area::spanning(*from, *to, None, self.aspect),
+                self.color,
+                self.tool == Tool::Highlight || self.filled,
+                self.tool == Tool::Shape && self.shape == ShapeKind::Circle,
+            )),
+            _ => None,
+        };
         Overlay {
             line,
             hiding,
+            shape,
             crop: (self.tool == Tool::Crop).then_some(self.crop),
         }
     }
@@ -213,20 +247,19 @@ impl ImageEditor {
                 .line_height(line)
                 .text_size(text_size)
                 .font_weight(FontWeight::BOLD)
-                .text_color(rgb(INKS[self.ink]))
+                .text_color(rgb(self.color))
                 // A press in the field moves its cursor, not the words.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(writing.input.clone()),
         )
     }
 
-    /// The tools, turning and mirroring, and the choices of the tool in
-    /// use: colors and thickness, or the crop's shape.
+    /// The tools in groups (cut and turn; mark; hide and lift; adjust
+    /// the photo), and the choices of the tool in use under them.
     fn tools(&self, cx: &mut Context<Self>) -> Div {
         let tool = |id: &'static str, icon: Icon, which: Tool, tip: &'static str| {
             Button::new(id)
                 .icon(icon)
-                .size(ButtonSize::Large)
                 .variant(ButtonVariant::Ghost)
                 .round()
                 .selected(self.tool == which)
@@ -235,105 +268,119 @@ impl ImageEditor {
                     this.choose_tool(which, window, cx);
                 }))
         };
+        let action = |id: &'static str, icon: Icon, tip: &'static str| {
+            Button::new(id)
+                .icon(icon)
+                .variant(ButtonVariant::Ghost)
+                .round()
+                .tooltip(cx.tr(tip))
+        };
+        let gap = || div().w(px(10.0));
         let tools = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_center()
-            .gap_2()
+            .gap_1()
             .child(tool("crop-tool", Icon::Crop, Tool::Crop, "Crop"))
-            .child(tool("draw-tool", Icon::Brush, Tool::Draw, "Draw"))
-            .child(tool("text-tool", Icon::Text, Tool::Text, "Write"))
-            .child(tool("hide-tool", Icon::Blur, Tool::Hide, "Hide part"))
-            .child(div().w(px(12.0)))
             .child(
-                Button::new("rotate-photo")
-                    .icon(Icon::Rotate)
-                    .size(ButtonSize::Large)
-                    .variant(ButtonVariant::Ghost)
-                    .round()
-                    .tooltip(cx.tr("Rotate"))
+                action("rotate-photo", Icon::Rotate, "Rotate")
                     .on_click(cx.listener(|this, _, _, cx| this.turn(cx))),
             )
             .child(
-                Button::new("flip-photo")
-                    .icon(Icon::Flip)
-                    .size(ButtonSize::Large)
-                    .variant(ButtonVariant::Ghost)
-                    .round()
-                    .tooltip(cx.tr("Mirror"))
+                action("flip-photo", Icon::Flip, "Mirror")
                     .on_click(cx.listener(|this, _, _, cx| this.mirror(cx))),
-            );
+            )
+            .child(
+                action("flip-v-photo", Icon::FlipV, "Flip vertical")
+                    .on_click(cx.listener(|this, _, _, cx| this.mirror_v(cx))),
+            )
+            .child(gap())
+            .child(tool("draw-tool", Icon::Brush, Tool::Draw, "Draw"))
+            .child(tool(
+                "shape-tool",
+                Icon::Arrow,
+                Tool::Shape,
+                "Arrow and shapes",
+            ))
+            .child(tool(
+                "highlight-tool",
+                Icon::Highlight,
+                Tool::Highlight,
+                "Highlight",
+            ))
+            .child(tool("text-tool", Icon::Text, Tool::Text, "Write"))
+            .child(tool("stamp-tool", Icon::Emoji, Tool::Stamp, "Emoji stamps"))
+            .child(tool(
+                "marker-tool",
+                Icon::Location,
+                Tool::Marker,
+                "Numbered markers",
+            ))
+            .child(gap())
+            .child(tool(
+                "mosaic-tool",
+                Icon::Mosaic,
+                Tool::Mosaic,
+                "Mosaic brush",
+            ))
+            .child(tool("hide-tool", Icon::Blur, Tool::Hide, "Hide part"))
+            .child(tool("eraser-tool", Icon::Eraser, Tool::Eraser, "Eraser"))
+            .child(tool(
+                "eyedropper-tool",
+                Icon::Eyedropper,
+                Tool::Eyedropper,
+                "Pick a color",
+            ))
+            .child(gap())
+            .child(tool("adjust-tool", Icon::Sliders, Tool::Adjust, "Adjust"))
+            .child(tool("filter-tool", Icon::Filter, Tool::Filter, "Filters"))
+            .child(tool("border-tool", Icon::Frame, Tool::Border, "Border"))
+            .child(tool(
+                "watermark-tool",
+                Icon::Watermark,
+                Tool::Watermark,
+                "Watermark",
+            ))
+            .child(tool(
+                "export-tool",
+                Icon::Download,
+                Tool::Export,
+                "Size and quality",
+            ));
         let choices = match self.tool {
             Tool::Crop => self.ratios(cx),
-            Tool::Draw | Tool::Text => self.inks(cx),
-            Tool::Hide => div()
-                .text_size(px(12.5))
-                .text_color(rgb(cx.theme().muted))
-                .child(cx.tr("Drag over what should not be seen").to_owned()),
+            Tool::Draw | Tool::Highlight | Tool::Marker => self.inks(cx),
+            Tool::Shape => self.shape_choices(cx),
+            Tool::Text => self.text_choices(cx),
+            Tool::Stamp => self.stamp_choices(cx),
+            Tool::Mosaic | Tool::Eraser => self.weights(cx),
+            Tool::Hide => self.hint(cx, "Drag over what should not be seen"),
+            Tool::Eyedropper => self.inks(cx),
+            Tool::Adjust => self.adjust_choices(cx),
+            Tool::Filter => self.filter_choices(cx),
+            Tool::Border => self.border_choices(cx),
+            Tool::Watermark => self.watermark_choices(cx),
+            Tool::Export => self.export_choices(cx),
         };
         div()
             .flex()
             .flex_col()
             .items_center()
-            .gap_3()
-            .px_6()
-            .pb_5()
-            .child(div().h(px(32.0)).flex().items_center().child(choices))
+            .gap_2()
+            .px_4()
+            .pb_4()
+            .child(
+                div()
+                    .min_h(px(34.0))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(choices),
+            )
             .child(tools)
-    }
-
-    /// The crop's shapes.
-    fn ratios(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .gap_2()
-            .children(Ratio::ALL.into_iter().map(|ratio| {
-                Button::new(ratio.label())
-                    .label(cx.tr(ratio.label()).to_owned())
-                    .size(ButtonSize::Small)
-                    .variant(ButtonVariant::Secondary)
-                    .selected(self.ratio == ratio)
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_ratio(ratio, cx)))
-            }))
-    }
-
-    /// The inks and the thicknesses.
-    fn inks(&self, cx: &mut Context<Self>) -> Div {
-        let theme = *cx.theme();
-        let swatches = INKS.iter().enumerate().map(|(index, &ink)| {
-            let chosen = index == self.ink;
-            div()
-                .id(("ink", index))
-                .size(px(22.0))
-                .rounded_full()
-                .bg(rgb(ink))
-                .border_2()
-                .border_color(rgb(if chosen { theme.accent } else { theme.line }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_ink(index, cx)))
-        });
-        let weights = Weight::ALL.into_iter().enumerate().map(|(index, weight)| {
-            let chosen = weight == self.weight;
-            let dot = weight.line() * 600.0;
-            div()
-                .id(("weight", index))
-                .size(px(26.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .when(chosen, |button| button.bg(rgb(theme.raised)))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_weight(weight, cx)))
-                .child(div().size(px(dot)).rounded_full().bg(rgb(theme.text)))
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .children(swatches)
-            .child(div().w(px(10.0)))
-            .children(weights)
     }
 }
 
@@ -356,6 +403,9 @@ fn fit(bounds: Bounds<Pixels>, aspect: f32) -> Bounds<Pixels> {
 struct Overlay {
     line: Option<(Vec<Spot>, u32, f32)>,
     hiding: Option<Area>,
+    /// The shape or highlight being dragged: its area, color, whether
+    /// filled, whether round.
+    shape: Option<(Area, u32, bool, bool)>,
     crop: Option<Area>,
 }
 
@@ -392,6 +442,20 @@ impl Overlay {
             if let Ok(path) = path.build() {
                 window.paint_path(path, rgb(color));
             }
+        }
+        if let Some((area, color, filled, round)) = self.shape {
+            let bounds = rect(area);
+            let mut quad = if filled {
+                fill(bounds, rgba((color << 8) | 0x66))
+            } else {
+                fill(bounds, rgba(0))
+                    .border_widths(px(2.0))
+                    .border_color(rgb(color))
+            };
+            if round {
+                quad = quad.corner_radii(bounds.size.width.min(bounds.size.height) / 2.0);
+            }
+            window.paint_quad(quad);
         }
         if let Some(area) = self.hiding {
             window.paint_quad(

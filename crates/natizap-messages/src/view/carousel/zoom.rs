@@ -7,12 +7,11 @@ use gpui::{
     Context, CursorStyle, Div, ImageSource, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
     Pixels, Point, ScrollEvent, Size, div, img, point, px,
 };
-use natizap_ui::{PictureSize, pictures};
+use natizap_ui::{PictureSize, Vec2, Zoom, pictures};
 
 use super::{SIDE, TOP_BAR, strip};
 use crate::items::MediaView;
 use crate::view::ConversationView;
-use crate::zoom::{Vec2, Zoom};
 
 /// Pixels the wheel moves for one notch.
 const NOTCH_PIXELS: f32 = 40.0;

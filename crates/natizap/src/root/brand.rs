@@ -1,11 +1,11 @@
-//! natizap's mark atop the rail, and the word on the title strip saying
-//! how natizap is connected while it is not.
+//! YAYAChats' mark atop the rail, and the word on the title strip saying
+//! how it is connected while it is not.
 
 use gpui::prelude::*;
-use gpui::{App, Div, div, px, rgb, svg};
+use gpui::{App, Div, div, px, rgb};
 use natizap_session::SessionState;
 use natizap_ui::theme::Theme;
-use natizap_ui::{Icon, Tr as _, window_buttons_clearance};
+use natizap_ui::{Tr as _, brand_icon, window_buttons_clearance};
 
 /// The colour of the dot telling, at a glance, whether natizap is
 /// connected, and the word spelling out anything but connected.
@@ -30,12 +30,7 @@ pub(super) fn mark(state: &SessionState, theme: Theme) -> Div {
         .mt((window_buttons_clearance() - px(12.0)).max(px(0.0)))
         .mb_1()
         .relative()
-        .child(
-            svg()
-                .path(Icon::Logo.path())
-                .size(px(26.0))
-                .text_color(rgb(theme.accent)),
-        )
+        .child(div().size(px(26.0)).child(brand_icon()))
         .child(
             div()
                 .absolute()

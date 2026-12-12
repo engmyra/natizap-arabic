@@ -129,6 +129,27 @@ impl ChatListView {
         }
     }
 
+    /// Hides `submenu`'s flyout, the menu itself staying, when the
+    /// pointer has moved away from it: only while that flyout is still
+    /// the one showing on that chat's menu at that place, so a hide
+    /// counting down cannot close a flyout opened since.
+    pub(super) fn close_submenu(
+        &mut self,
+        chat: &ChatId,
+        at: Point<Pixels>,
+        submenu: Submenu,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ChatPopup::Menu(open_chat, open_at, open)) = &mut self.popup
+            && open_chat == chat
+            && *open_at == at
+            && *open == Some(submenu)
+        {
+            *open = None;
+            cx.notify();
+        }
+    }
+
     pub(super) fn close_popup(&mut self, cx: &mut Context<Self>) {
         if self.popup.take().is_some() {
             cx.notify();
@@ -175,7 +196,15 @@ impl ChatListView {
                         } else {
                             *at
                         };
-                        menu.flyout(flyout, flipped).at(anchor).into_any_element()
+                        let (view, chat, at, submenu) =
+                            (cx.weak_entity(), chat.clone(), *at, *submenu);
+                        menu.flyout(flyout, flipped, move |_, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.close_submenu(&chat, at, submenu, cx);
+                            });
+                        })
+                        .at(anchor)
+                        .into_any_element()
                     }
                 }
             }

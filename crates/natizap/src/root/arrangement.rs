@@ -144,6 +144,29 @@ impl Root {
             .update(cx, |list, cx| list.set_folded(folded, cx));
     }
 
+    /// Whether the user hid the chat list and the side column would
+    /// show it: another place, or your own profile, still shows there,
+    /// so the rail never leads to an empty column.
+    pub(super) fn chat_list_hidden(&self, cx: &gpui::App) -> bool {
+        self.place == Place::Chats
+            && !self.own_shown
+            && self.shared.layout.read(cx).chat_list_hidden()
+    }
+
+    /// Hides the chat list, as its header button asks, or shows it
+    /// again, as the strip left in its place asks; kept in the layout,
+    /// so it stays as left between runs. Hiding also slides the
+    /// narrow window's drawer in.
+    pub(super) fn set_chat_list_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        self.shared
+            .layout
+            .update(cx, |layout, cx| layout.set_chat_list_hidden(hidden, cx));
+        if hidden {
+            self.arrangement.drawer = false;
+        }
+        cx.notify();
+    }
+
     /// Answers the rail showing `place`, which was `was`: in a narrow
     /// window it slides the drawer out, or in again when it was out on
     /// the same place.

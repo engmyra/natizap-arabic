@@ -221,6 +221,22 @@ pub const PT_BR: Catalog = &[
         "Só admins do grupo podem exportar a lista de membros, ver membros inativos ou adicionar membros em massa.",
     ),
     ("Export members (CSV)", "Exportar membros (CSV)"),
+    (
+        "Export saved contacts (CSV)",
+        "Exportar contatos salvos (CSV)",
+    ),
+    (
+        "Export unsaved contacts (CSV)",
+        "Exportar contatos não salvos (CSV)",
+    ),
+    ("Copy numbers", "Copiar números"),
+    ("Copy unsaved numbers", "Copiar números não salvos"),
+    ("{count} numbers copied", "{count} números copiados"),
+    (
+        "{count} numbers copied; {missing} members share no number",
+        "{count} números copiados; {missing} membros não compartilham número",
+    ),
+    ("No numbers to copy", "Nenhum número para copiar"),
     ("Inactive members", "Membros inativos"),
     ("Add members in bulk", "Adicionar membros em massa"),
     ("Member list exported", "Lista de membros exportada"),

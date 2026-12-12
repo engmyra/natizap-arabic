@@ -204,6 +204,21 @@ impl MessageLog {
         log.update(cx, |_, cx| cx.emit(ForwardRequested { messages }));
     }
 
+    /// Asks the app to pick chats to forward `forward` to, as a
+    /// message forwards: a channel post, which lives outside the
+    /// message store, comes in this way. `file` is its downloaded
+    /// file, when it is here, so forwarded copies show it at once.
+    pub fn forward_request(
+        &mut self,
+        forward: Forward,
+        file: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(ForwardRequested {
+            messages: vec![Forwarded { forward, file }],
+        });
+    }
+
     /// Sends `request`'s messages to each of `chats`, marked as
     /// forwarded. Every copy shows in its chat at once, before WhatsApp
     /// has it; each chat gets them one after the other, so they arrive in

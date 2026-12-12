@@ -10,7 +10,8 @@ use natizap_calls::{CallDesk, CallLog, CallWindow};
 use natizap_channels::ChannelBook;
 use natizap_chats::{
     ChatList, ChatListView, ChatOpenedBeside, ChatOpenedInTab, ChatPicker, ChatRow, ChatSelected,
-    ChatSwitcher, ChatsPicked, EarlierRequested, PickerDismissed,
+    ChatSwitcher, ChatsPicked, EarlierRequested, HideChatsRequested, NewChatRequested,
+    PickerDismissed,
 };
 use natizap_contacts::{OwnProfile, ProfilePanel};
 use natizap_groups::CommunityBook;
@@ -214,6 +215,22 @@ impl Root {
         cx.subscribe(&chat_list, |root, _, ChatOpenedInTab(row), cx| {
             root.open_in_tab(row, cx);
         })
+        .detach();
+        cx.subscribe(&chat_list, |root, _, _: &HideChatsRequested, cx| {
+            root.set_chat_list_hidden(true, cx);
+        })
+        .detach();
+        // The new-chat button beside the search field opens the same
+        // picker as Ctrl+N, without its press-again-to-close.
+        cx.subscribe_in(
+            &chat_list,
+            window,
+            |root, _, _: &NewChatRequested, window, cx| {
+                if root.switcher.is_none() {
+                    root.open_switcher(false, window, cx);
+                }
+            },
+        )
         .detach();
         Self::open_from_list(&chat_list, cx);
         cx.subscribe(&chat_list, |root, _, EarlierRequested(row), cx| {
@@ -517,6 +534,7 @@ impl Render for Root {
             (Some(strip), None)
         };
         self.tell_blur(cx);
+        self.tell_header_notes(cx);
         self.arrangement.note_focus(window);
         self.keep_keyboard_on_pane(window, cx);
         self.remember_panes(cx);

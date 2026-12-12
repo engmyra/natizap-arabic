@@ -281,8 +281,8 @@ builds for x86-64 (Intel and AMD) and ARM64 (Apple Silicon on a Mac):
 | Arch, Manjaro               | `natizap-<version>-1-x86_64.pkg.tar.zst` | `natizap-<version>-1-aarch64.pkg.tar.zst` |
 | Any Linux                   | `natizap-<version>-x86_64.AppImage`      | `natizap-<version>-aarch64.AppImage`      |
 | Any Linux, unpacked by hand | `natizap-<version>-x86_64-linux.tar.gz`  | `natizap-<version>-aarch64-linux.tar.gz`  |
-| Windows 10 and 11           | `natizap-<version>-x86_64-setup.exe`     | `natizap-<version>-arm64-setup.exe`       |
-| Windows, without installing | `natizap-<version>-x86_64-windows.zip`   | `natizap-<version>-arm64-windows.zip`     |
+| Windows 10 and 11           | `YAYAChats-<version>-x86_64-setup.exe`     | `YAYAChats-<version>-arm64-setup.exe`       |
+| Windows, without installing | `YAYAChats-<version>-x86_64-windows.zip`   | `YAYAChats-<version>-arm64-windows.zip`     |
 | macOS 11 and later          | `natizap-<version>-x86_64-macos.dmg`     | `natizap-<version>-aarch64-macos.dmg`     |
 
 On a Mac, open the `.dmg` and drag natizap onto Applications. natizap is

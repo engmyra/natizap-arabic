@@ -14,7 +14,7 @@ use natizap_protocol::{ChatId, ContentKind, Reply};
 use natizap_spelling::Spelling;
 use natizap_ui::Tr as _;
 use natizap_ui::theme::ActiveTheme as _;
-use natizap_ui::{ContextClicked, DateTimePicker, FilesPasted, Submitted, TextInput};
+use natizap_ui::{ContextClicked, DateTimePicker, FilesPasted, PhotoEdit, Submitted, TextInput};
 
 use crate::authors::Tint;
 
@@ -41,6 +41,7 @@ mod dictating;
 mod drafts;
 mod drop;
 mod earlier;
+mod edit_photo;
 mod editing;
 mod exporting;
 mod find;
@@ -87,7 +88,7 @@ pub use drafts::DraftsChanged;
 use drop::FilesDragged;
 use editing::EditState;
 use going::GoingTo;
-pub use header::{ChatClosed, MuteRequested};
+pub use header::{ChatClosed, HeaderNotes, HeaderTag, MuteRequested};
 use header::{header, header_alone, top_inset};
 use info::MessageInfo;
 use marking::Marking;
@@ -120,6 +121,9 @@ pub struct ConversationView {
     tiling: Tiling,
     /// What AI agents do in which chats.
     agents: HashMap<ChatId, SharedString>,
+    /// The open contact's tags and whether anything is kept about them,
+    /// for the header; `None` where notes do not apply, as in a group.
+    header_notes: Option<HeaderNotes>,
     /// Whether the drag under way carries files.
     files_dragged: FilesDragged,
     /// Plans agreed in chats, offered for the calendar in theirs.
@@ -221,6 +225,9 @@ pub struct ConversationView {
     favorite_stickers: HashSet<String>,
     /// Files about to be sent, shown in place of the messages.
     sending: Option<Entity<SendPreview>>,
+    /// A photo being edited over the window, from the carousel or a
+    /// message's menu.
+    editing_photo: Option<Entity<PhotoEdit>>,
     /// The window of a chat's media, links and docs.
     browsing: Option<Entity<MediaBrowser>>,
     /// The composer takes the keyboard back at the next draw, after a
@@ -250,6 +257,9 @@ pub struct ProfileRequested {
     pub title: SharedString,
     /// A business WhatsApp vouches for.
     pub verified: bool,
+    /// Open on the notes and tags kept about them, ready to edit, as
+    /// the header's tag button asks; the profile itself otherwise.
+    pub notes: bool,
 }
 
 impl EventEmitter<ProfileRequested> for ConversationView {}
@@ -365,6 +375,7 @@ impl ConversationView {
             tiling: Tiling::Alone,
             files_dragged: FilesDragged::default(),
             agents: HashMap::new(),
+            header_notes: None,
             plans: Vec::new(),
             pictures,
             composer,
@@ -417,6 +428,7 @@ impl ConversationView {
             sticker_picker: None,
             favorite_stickers: HashSet::new(),
             sending: None,
+            editing_photo: None,
             browsing: None,
             refocus: false,
             mentions: mentions::Mentions::default(),
@@ -454,6 +466,7 @@ impl ConversationView {
             self.swap_drafts(left.clone(), opened.as_ref(), window, cx);
             self.swap_places(left, opened.as_ref());
             self.unread.opened(unread);
+            self.header_notes = None;
             self.summing = None;
             self.marking = None;
             self.info = None;
@@ -550,7 +563,9 @@ impl ConversationView {
     /// Returns whether anything was open; escape and the back button both
     /// use it.
     pub fn step_back(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.carousel.is_some() {
+        if self.close_corrections(cx) {
+            // The composer's menu was open.
+        } else if self.carousel.is_some() {
             self.close_carousel(cx);
         } else if self.viewing.take().is_some()
             || self.browsing.take().is_some()
@@ -645,6 +660,7 @@ impl Render for ConversationView {
             members,
             presence,
             agent,
+            self.header_notes.as_ref(),
             buttons,
             self.blur.name_hidden(),
             cx,
@@ -700,6 +716,7 @@ impl Render for ConversationView {
             .children(self.browsing.clone())
             .children(self.picture_viewer(window, cx))
             .children(self.carousel_view(window, cx))
+            .children(self.photo_editor_view(window, cx))
             .children(self.chat_menu(cx))
             .children(self.export_dialog(cx))
             .into_any_element()

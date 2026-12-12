@@ -253,6 +253,7 @@ impl Render for NewGroupForm {
             .text_color(rgb(theme.text))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
                     cx.emit(NewGroupDismissed);
                 }
             }))

@@ -7,7 +7,10 @@
 //!
 //! A locked chat's files and what opens only once are counted in
 //! the totals but kept out of the largest, duplicate and cleanup
-//! lists, so they are never deleted as part of a sweep.
+//! lists, so they are never deleted as part of a sweep. A deleted
+//! attachment is remembered as forgotten (see the store), so it
+//! does not download again on its own and undo the cleanup; only
+//! asking for it in its chat fetches it again.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -448,26 +451,71 @@ fn hash(path: &Path) -> Option<Vec<u8>> {
     Some(hasher.finalize().to_vec())
 }
 
-/// Deletes `files` and their stills. Returns how many went and
-/// what that freed; a file already gone counts as neither. Runs
-/// off the UI thread.
-pub(crate) fn delete_files(files: &[StoredFile]) -> (usize, u64) {
-    let (mut deleted, mut freed) = (0_usize, 0_u64);
+/// What a deletion did: how many files went, what that freed, the
+/// paths that are gone (deleted, or already missing), and the ones
+/// that could not be deleted, with why. A failure keeps its
+/// recorded path, so its message does not download a second copy
+/// beside the file that stayed.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DeleteOutcome {
+    pub(crate) deleted: usize,
+    pub(crate) freed: u64,
+    pub(crate) removed: Vec<PathBuf>,
+    pub(crate) failures: Vec<(PathBuf, String)>,
+}
+
+/// Deletes `files` and their stills. Runs off the UI thread.
+pub(crate) fn delete_files(files: &[StoredFile]) -> DeleteOutcome {
+    let mut outcome = DeleteOutcome::default();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
     for file in files {
-        match fs::remove_file(&file.path) {
+        if !seen.insert(file.path.clone()) {
+            continue;
+        }
+        match remove(&file.path) {
             Ok(()) => {
-                deleted += 1;
-                freed += file.size;
+                outcome.deleted += 1;
+                outcome.freed += file.size;
+                outcome.removed.push(file.path.clone());
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                outcome.removed.push(file.path.clone());
+            }
             Err(error) => {
                 tracing::warn!(%error, path = %file.path.display(), "could not delete a file");
+                outcome
+                    .failures
+                    .push((file.path.clone(), error.to_string()));
                 continue;
             }
         }
         if let Some(poster) = &file.poster {
-            let _ = fs::remove_file(poster);
+            let _ = remove(poster);
         }
     }
-    (deleted, freed)
+    outcome
+}
+
+/// Removes `path`, clearing a read-only mark first when that is
+/// what refuses: on Windows a read-only file cannot be deleted
+/// until the mark goes, and downloads copied or restored from
+/// elsewhere often carry it.
+fn remove(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let readonly = fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly());
+            if !readonly {
+                return Err(error);
+            }
+            let mut permissions = fs::metadata(path)?.permissions();
+            #[allow(
+                clippy::permissions_set_readonly_false,
+                reason = "the user asked for this file to be deleted"
+            )]
+            permissions.set_readonly(false);
+            fs::set_permissions(path, permissions)?;
+            fs::remove_file(path)
+        }
+    }
 }

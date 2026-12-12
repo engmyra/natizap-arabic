@@ -126,6 +126,38 @@ impl MessageLog {
         .detach();
     }
 
+    /// Copies an attachment already downloaded to `dest`, in the
+    /// folder the user picked. Never downloads: one not here yet is
+    /// left out, as Save all to… promises copies of what is here;
+    /// Download all is what fetches the rest into the download
+    /// folder.
+    pub(crate) fn copy_saved(
+        &mut self,
+        fetch: &Fetch,
+        file: Option<&Path>,
+        dest: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let on_disk = file
+            .filter(|file| file.exists())
+            .map(Path::to_owned)
+            .or_else(|| self.saved_file(fetch));
+        match on_disk {
+            Some(file) => Self::finish(
+                fetch.kind,
+                fetch.message_id.clone(),
+                file,
+                None,
+                Then::SaveTo(dest),
+                cx,
+            ),
+            None => tracing::warn!(
+                message_id = %fetch.message_id,
+                "not saving a copy: the attachment is not downloaded yet"
+            ),
+        }
+    }
+
     /// Copies an attachment to `dest`, downloading it first if needed.
     pub(crate) fn save_as(
         &mut self,
@@ -204,6 +236,10 @@ impl MessageLog {
             Then::OpenExternal => cx.open_with_system(&file),
             Then::SaveTo(dest) => {
                 cx.background_spawn(async move {
+                    // Saving onto the file itself would empty it.
+                    if same_file(&file, &dest) {
+                        return;
+                    }
                     if let Err(error) = std::fs::copy(&file, &dest) {
                         tracing::warn!(%error, dest = %dest.display(), "could not save an attachment");
                     }
@@ -267,6 +303,22 @@ impl MessageLog {
             return;
         }
         self.stopped.remove(&fetch.message_id);
+        // Already on disk — in its date folder, where downloads went
+        // before date folders, or natizap's media folder: keep that
+        // file where it is, record it, and do what waited on it,
+        // rather than fetching a second copy beside it.
+        let sound = fetch.sound_path_in(&self.media_dir);
+        // A sticker whose sound is still missing downloads for the
+        // sound, as before: the sticker alone does not settle it.
+        let sound_missing = then == Then::PlaySound && !sound.as_deref().is_some_and(Path::exists);
+        if !sound_missing
+            && !self.fetching.contains_key(&fetch.message_id)
+            && let Some(file) = self.saved_file(&fetch)
+        {
+            self.fetching.insert(fetch.message_id.clone(), vec![then]);
+            self.saved(fetch.kind, &fetch.message_id, &file, sound, None, cx);
+            return;
+        }
         let background = then == Then::Keep;
         if !background {
             // Asked for now: it no longer waits its turn.
@@ -636,6 +688,14 @@ fn picture_format(bytes: &[u8]) -> Option<ImageFormat> {
         image::ImageFormat::Bmp => Some(ImageFormat::Bmp),
         image::ImageFormat::Tiff => Some(ImageFormat::Tiff),
         _ => None,
+    }
+}
+
+/// Whether `from` and `dest` are the same file on disk.
+fn same_file(from: &Path, dest: &Path) -> bool {
+    match (std::fs::canonicalize(from), std::fs::canonicalize(dest)) {
+        (Ok(from), Ok(dest)) => from == dest,
+        _ => from == dest,
     }
 }
 

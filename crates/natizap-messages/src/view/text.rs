@@ -25,7 +25,11 @@ impl ConversationView {
     ) {
         let keystroke = &event.keystroke;
         if keystroke.key == "escape" {
-            self.step_back(cx);
+            // What was open closes and keeps the key; with nothing open
+            // it goes on to the window, which closes the active tab.
+            if self.step_back(cx) {
+                cx.stop_propagation();
+            }
         } else if keystroke.key == "c"
             && keystroke.modifiers.secondary(cx)
             && let Some(selected) = self.selected_text(cx)

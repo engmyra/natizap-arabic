@@ -1,7 +1,30 @@
 //! YAYAChats' icon: the green tile, white bubble and green Y, as
 //! `brand/yayachats-icon.svg` draws it. It does not follow the theme.
 
+use std::sync::{Arc, LazyLock};
+
+use gpui::prelude::*;
+use gpui::{Image, ImageFormat, Img, img};
+
 use crate::theme::Theme;
+
+/// The brand icon as a picture, decoded once and shared by every place
+/// that draws it.
+static BRAND: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../../brand/yayachats-icon-256.png").to_vec(),
+    ))
+});
+
+/// YAYAChats' icon filling the square it is put in, in its own colours.
+/// A picture, not an `svg()`: GPUI paints an SVG in the one colour its
+/// `text_color` names, which flattened the green tile, white bubble and
+/// green Y into a solid accent-coloured square.
+#[must_use]
+pub fn brand_icon() -> Img {
+    img(BRAND.clone()).size_full().flex_none()
+}
 
 /// YAYAChats' icon, as `side`×`side` RGBA pixels. The theme is kept in
 /// the signature for its callers; the brand icon is not recoloured.

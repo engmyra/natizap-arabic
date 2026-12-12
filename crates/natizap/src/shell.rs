@@ -3,6 +3,7 @@
 //! keeps each connection and its notifications going, and the window
 //! opens again on the same state. The window shows one account at a time.
 
+mod mini_call;
 mod replying;
 
 use std::collections::HashSet;
@@ -37,6 +38,16 @@ pub(crate) struct Shell {
     tray: Option<Entity<Tray>>,
     /// The window answering a notification, while it is open.
     reply: Option<replying::Replying>,
+    /// Whether the main window is being presented: not minimized, and
+    /// open. On Windows the platform reports a minimized window hidden.
+    main_visible: bool,
+    /// Hears the main window come and go, while it is open.
+    main_visibility_watch: Option<Subscription>,
+    /// The call's small floating window, while the main window is away
+    /// and a call is under way.
+    mini: Option<mini_call::MiniCall>,
+    /// The floating call was closed by hand for the call under way.
+    mini_dismissed: bool,
 }
 
 /// An account and what the shell hears from it, which goes with it.
@@ -80,6 +91,10 @@ impl Shell {
             window: None,
             tray: None,
             reply: None,
+            main_visible: false,
+            main_visibility_watch: None,
+            mini: None,
+            mini_dismissed: false,
         };
         shell.refresh_cards(cx);
         shell
@@ -120,6 +135,9 @@ impl Shell {
                     shell.show(None, cx);
                 }
             }),
+            // The floating call follows the call: answered while the
+            // window is away it floats, ended it goes.
+            cx.observe(&features.desk, |shell, _, cx| shell.reconcile_mini(cx)),
             cx.observe(&features.chats, |shell, _, cx| shell.refresh_cards(cx)),
             cx.observe(&features.protocol, |shell, _, cx| shell.refresh_cards(cx)),
             cx.observe(&features.session, |shell, _, cx| shell.refresh_cards(cx)),
@@ -240,6 +258,7 @@ impl Shell {
         }
         let Running { account, .. } = self.accounts.remove(at);
         self.refresh_cards(cx);
+        self.reconcile_mini(cx);
         let unlinking = account.features.protocol.read(cx).log_out(cx);
         cx.background_spawn(async move {
             if let Err(error) = unlinking.await {
@@ -302,6 +321,7 @@ impl Shell {
         if let Some(chat) = with {
             let _ = window.update(cx, |root, _, cx| root.open_notified(chat, cx));
         }
+        self.reconcile_mini(cx);
     }
 
     fn open(&mut self, cx: &mut Context<Self>) -> anyhow::Result<WindowHandle<Root>> {
@@ -314,6 +334,23 @@ impl Shell {
             cx.new(|cx| Root::new(features, window, cx))
         })?;
         self.window = Some(window);
+        // Minimizing and restoring both arrive as visibility: hidden
+        // while minimized, visible again once restored.
+        let shell = cx.weak_entity();
+        let watched = window.update(cx, |_, window, _| {
+            let visible = window.visibility().is_visible();
+            let watch = window.observe_window_visibility(move |visibility, _, cx| {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.main_visible = visibility.is_visible();
+                    shell.reconcile_mini(cx);
+                });
+            });
+            (visible, watch)
+        });
+        if let Ok((visible, watch)) = watched {
+            self.main_visible = visible;
+            self.main_visibility_watch = Some(watch);
+        }
         Ok(window)
     }
 
@@ -367,11 +404,25 @@ impl Shell {
 
     /// The window went: with it, whatever the user was looking at, so
     /// every message notifies again.
-    fn window_closed(&mut self, closed: WindowId, cx: &mut App) {
+    fn window_closed(&mut self, closed: WindowId, cx: &mut Context<Self>) {
+        if self
+            .mini
+            .as_ref()
+            .is_some_and(|mini| mini.window.window_id() == closed)
+        {
+            // Closed by hand, not by the shell: the floating call
+            // stays away for this call. One the shell closed was
+            // already taken, so it never lands here.
+            self.mini = None;
+            self.mini_dismissed = true;
+            return;
+        }
         if self.window.map(|window| window.window_id()) != Some(closed) {
             return;
         }
         self.window = None;
+        self.main_visible = false;
+        self.main_visibility_watch = None;
         if !self.shared.keep_running.read(cx).keep() {
             cx.quit();
             return;
@@ -387,5 +438,7 @@ impl Shell {
                 notifier.set_open(HashSet::new());
             });
         }
+        // Closed to the tray during a call: the call floats.
+        self.reconcile_mini(cx);
     }
 }

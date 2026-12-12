@@ -55,7 +55,6 @@ mod thumbs;
 mod view;
 mod voice;
 mod voice_view;
-mod zoom;
 
 pub use downloads_view::DownloadSettings;
 pub use hold::ArchivedHold;
@@ -71,6 +70,6 @@ pub use settings_view::ChatSettings;
 pub use storage_view::StorageSettings;
 pub use view::{
     CallRequested, ChatClosed, ChatRequested, ContactsRequested, ConversationView, DraftsChanged,
-    DraggedPane, MaximizeToggled, MuteRequested, PlanDismissed, PlanOffer, PlanTaken,
-    PlayRequested, ProfileRequested, StickerFavoriteToggled, Tiling,
+    DraggedPane, HeaderNotes, HeaderTag, MaximizeToggled, MuteRequested, PlanDismissed, PlanOffer,
+    PlanTaken, PlayRequested, ProfileRequested, StickerFavoriteToggled, Tiling,
 };

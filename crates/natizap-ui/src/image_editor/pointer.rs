@@ -1,11 +1,11 @@
 //! What presses and drags on the photo do, for each tool.
 
+use crate::{Submitted, TextInput};
 use gpui::prelude::*;
 use gpui::{Context, Focusable as _, Pixels, Point, Window};
-use natizap_ui::{Submitted, TextInput};
 
 use super::edit::{Area, Op, Spot};
-use super::{CORNER_REACH, Drag, INKS, ImageEditor, Tool, Writing};
+use super::{CORNER_REACH, Drag, ImageEditor, Tool, Writing};
 
 impl ImageEditor {
     /// The point of the photo under `position`, kept on the photo.
@@ -33,6 +33,12 @@ impl ImageEditor {
         let spot = self.spot_at(position);
         self.drag = Some(match self.tool {
             Tool::Draw => Drag::Line(vec![spot]),
+            Tool::Mosaic => Drag::Mosaic(vec![spot]),
+            Tool::Eraser => Drag::Erase(vec![spot]),
+            Tool::Shape | Tool::Highlight => Drag::Shape {
+                from: spot,
+                to: spot,
+            },
             Tool::Hide => Drag::Hide {
                 from: spot,
                 to: spot,
@@ -40,6 +46,38 @@ impl ImageEditor {
             Tool::Crop => self.crop_drag(spot, position),
             Tool::Text => {
                 self.write_at(spot, window, cx);
+                Drag::Text
+            }
+            Tool::Stamp => {
+                self.push(
+                    Op::Stamp {
+                        at: spot,
+                        emoji: self.stamp.to_owned(),
+                        size: self.weight.text() * 1.6,
+                    },
+                    cx,
+                );
+                Drag::Text
+            }
+            Tool::Marker => {
+                let number = self.next_marker();
+                self.push(
+                    Op::Marker {
+                        at: spot,
+                        number,
+                        color: self.color,
+                        size: self.weight.text() * 1.4,
+                    },
+                    cx,
+                );
+                Drag::Text
+            }
+            Tool::Eyedropper => {
+                self.pick_color(spot, cx);
+                Drag::Text
+            }
+            // The panel tools act from their choices, not the photo.
+            Tool::Adjust | Tool::Filter | Tool::Border | Tool::Watermark | Tool::Export => {
                 Drag::Text
             }
         });
@@ -113,8 +151,10 @@ impl ImageEditor {
         let ratio = self.ratio.value();
         match &mut self.drag {
             None => return,
-            Some(Drag::Line(points)) => points.push(spot),
-            Some(Drag::Hide { to, .. }) => *to = spot,
+            Some(Drag::Line(points) | Drag::Mosaic(points) | Drag::Erase(points)) => {
+                points.push(spot);
+            }
+            Some(Drag::Hide { to, .. } | Drag::Shape { to, .. }) => *to = spot,
             Some(Drag::CropNew { from }) => {
                 self.crop = Area::spanning(*from, spot, ratio, self.aspect);
             }
@@ -126,7 +166,9 @@ impl ImageEditor {
                 *last = spot;
             }
             Some(Drag::Text) => {
-                if let Some(writing) = &mut self.writing {
+                if self.tool == Tool::Eyedropper {
+                    self.pick_color(spot, cx);
+                } else if let Some(writing) = &mut self.writing {
                     writing.at = spot;
                 }
             }
@@ -139,11 +181,45 @@ impl ImageEditor {
             Some(Drag::Line(points)) => self.push(
                 Op::Stroke {
                     points,
-                    color: INKS[self.ink],
+                    color: self.color,
                     width: self.weight.line(),
                 },
                 cx,
             ),
+            Some(Drag::Mosaic(points)) => self.push(
+                Op::MosaicStroke {
+                    points,
+                    width: self.weight.line() * 6.0,
+                },
+                cx,
+            ),
+            Some(Drag::Erase(points)) => self.erase(&points, cx),
+            Some(Drag::Shape { from, to }) => {
+                let area = Area::spanning(from, to, None, self.aspect);
+                if !area.is_speck() {
+                    if self.tool == Tool::Highlight {
+                        self.push(
+                            Op::Highlight {
+                                area,
+                                color: self.color,
+                            },
+                            cx,
+                        );
+                    } else {
+                        self.push(
+                            Op::Shape {
+                                kind: self.shape,
+                                from,
+                                to,
+                                color: self.color,
+                                width: self.weight.line(),
+                                filled: self.filled,
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }
             Some(Drag::Hide { from, to }) => {
                 let area = Area::spanning(from, to, None, self.aspect);
                 if !area.is_speck() {

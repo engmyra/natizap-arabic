@@ -20,6 +20,7 @@ mod frame;
 mod gallery;
 mod hotkeys;
 pub mod i18n;
+mod image_editor;
 mod input;
 mod input_element;
 mod input_handler;
@@ -27,12 +28,14 @@ mod input_keys;
 mod input_layout;
 mod input_marks;
 pub mod motion;
+mod photo_edit;
 mod pictures;
 mod shortcut;
 mod text_boundary;
 pub mod theme;
+mod zoom;
 
-pub use app_icon::app_icon;
+pub use app_icon::{app_icon, brand_icon};
 pub use assets::{Assets, Icon, PICTURE_FONTS, load_fonts};
 pub use avatar::{avatar, name_color, name_tint, status_ring};
 pub use blur::{BlurMode, blur_bar, blur_disc};
@@ -73,11 +76,14 @@ pub use frame::{
 pub use gallery::Gallery;
 pub use hotkeys::{Hotkey, HotkeyGroup, bind_hotkeys};
 pub use i18n::{Catalog, Language, Tr, fill, set_language};
+pub use image_editor::{EditCancelled, EditDone, ImageEditor, RedoEdit, UndoEdit};
 pub use input::{FilesPasted, Submitted, TextInput};
 pub use input_keys::bind_text_input_keys;
 pub use input_marks::ContextClicked;
+pub use photo_edit::{EditClosed, EditSend, PhotoEdit};
 pub use pictures::{PictureSize, pictures};
 pub use shortcut::Shortcut;
+pub use zoom::{Vec2, Zoom};
 
 /// The actions a [`TextInput`] answers to, for a view that must catch one
 /// before the field does, e.g. arrows moving through a list it opened.

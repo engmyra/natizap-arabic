@@ -192,6 +192,11 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE messages ADD COLUMN sound_key BLOB;
      ALTER TABLE messages ADD COLUMN sound_sha256 BLOB;
      ALTER TABLE messages ADD COLUMN sound_enc_sha256 BLOB;",
+    // An attachment deleted on the storage page: remembered, so it
+    // does not download again on its own after a restart and undo
+    // the cleanup. Asking for it in its chat fetches it again and
+    // clears this (see `save_media`).
+    "ALTER TABLE messages ADD COLUMN media_forgotten INTEGER;",
 ];
 
 /// Every message natizap has seen, on disk.
@@ -312,8 +317,8 @@ impl MessageStore {
                 MessageChange::OpenedOnce { message_id } => view_once::open(&tx, message_id)?,
                 MessageChange::MediaForgotten { file } => {
                     tx.prepare_cached(
-                        "UPDATE messages SET media_file = NULL, media_poster = NULL \
-                         WHERE media_file = ?1",
+                        "UPDATE messages SET media_file = NULL, media_poster = NULL, \
+                         media_forgotten = 1 WHERE media_file = ?1",
                     )?
                     .execute(params![file.to_string_lossy()])?;
                 }
@@ -744,7 +749,7 @@ fn save_media(
     direct_path: Option<&str>,
 ) -> rusqlite::Result<()> {
     tx.prepare_cached(
-        "UPDATE messages SET media_file = ?2, \
+        "UPDATE messages SET media_file = ?2, media_forgotten = NULL, \
          media_direct_path = COALESCE(?3, media_direct_path) WHERE id = ?1",
     )?
     .execute(params![message_id, file.to_string_lossy(), direct_path])

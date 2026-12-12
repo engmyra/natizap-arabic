@@ -1,6 +1,7 @@
 //! How the window's parts are sized: the sizes the user drags their
-//! edges to, kept between runs in `layout.conf`, for every account alike,
-//! and the panes the chat area is split into.
+//! edges to and whether the chat list is hidden, kept between runs in
+//! `layout.conf`, for every account alike, and the panes the chat area
+//! is split into.
 
 mod panes;
 mod tabs;
@@ -53,6 +54,8 @@ const OLD_PANES: &str = "panes";
 const OLD_PANE_CHAT: &str = "pane_chat.";
 /// The line saying which space was shown.
 const SPACE_SHOWN: &str = "space_shown";
+/// The line saying the user hid the chat list.
+const CHAT_LIST_HIDDEN: &str = "chat_list_hidden";
 
 /// The narrowest the side column opens: the chat list's filter chips
 /// fit side by side, in English and in Portuguese.
@@ -77,13 +80,17 @@ pub struct KeptSpaces {
     pub shown: usize,
 }
 
-/// The sizes of the window's parts, the one being resized, and the panes
-/// the chat area was split into.
+/// The sizes of the window's parts, the one being resized, whether the
+/// chat list is hidden, and the panes the chat area was split into.
 #[derive(Debug)]
 pub struct Layout {
     path: PathBuf,
     side: Span,
     profile: Span,
+    /// Whether the user hid the chat list, leaving the chat area the
+    /// side column's room; its kept size is untouched, so showing it
+    /// again restores it as it was.
+    chat_list_hidden: bool,
     /// The part whose edge is being dragged, if one is.
     resizing: Option<Part>,
     spaces: Option<KeptSpaces>,
@@ -107,6 +114,7 @@ impl Layout {
             path,
             side: Part::Side.first(),
             profile: Part::Profile.first(),
+            chat_list_hidden: false,
             resizing: None,
             spaces: None,
         };
@@ -163,6 +171,20 @@ impl Layout {
         self.keep(cx);
     }
 
+    /// Whether the user hid the chat list.
+    #[must_use]
+    pub fn chat_list_hidden(&self) -> bool {
+        self.chat_list_hidden
+    }
+
+    /// Hides the chat list, or shows it again at its kept size.
+    pub fn set_chat_list_hidden(&mut self, hidden: bool, cx: &App) {
+        if self.chat_list_hidden != hidden {
+            self.chat_list_hidden = hidden;
+            self.keep(cx);
+        }
+    }
+
     /// The spaces the last run left, if it left any.
     #[must_use]
     pub fn spaces(&self) -> Option<&KeptSpaces> {
@@ -213,6 +235,7 @@ impl Layout {
                 span.toggle();
             }
         }
+        self.chat_list_hidden = value(CHAT_LIST_HIDDEN) == Some("true");
         self.spaces = read_spaces(&value).or_else(|| read_old_space(&value));
     }
 
@@ -225,6 +248,9 @@ impl Layout {
             if span.is_folded() {
                 let _ = writeln!(text, "{}_folded=true", part.key());
             }
+        }
+        if self.chat_list_hidden {
+            let _ = writeln!(text, "{CHAT_LIST_HIDDEN}=true");
         }
         if let Some(spaces) = &self.spaces {
             write_spaces(&mut text, spaces);
@@ -339,9 +365,11 @@ mod tests {
         layout.drag(Part::Side, 420.0);
         layout.drag(Part::Side, 120.0);
         layout.drag(Part::Profile, 350.0);
+        layout.chat_list_hidden = true;
         std::fs::write(&path, layout.format())?;
 
         let read = Layout::new(path);
+        assert!(read.chat_list_hidden());
         assert!(read.span(Part::Side).is_folded());
         assert!(close(read.span(Part::Side).open_size(), 420.0));
         assert!(close(read.span(Part::Profile).size(), 350.0));

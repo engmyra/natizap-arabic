@@ -68,6 +68,7 @@ pub const PT_BR: Catalog = &[
     ),
     ("Search (Ctrl+F)", "Pesquisar (Ctrl+F)"),
     ("Menu", "Menu"),
+    ("Notes & tags", "Notas e tags"),
     ("Video call", "Chamada de vídeo"),
     ("Voice call", "Ligação de voz"),
     ("Group info", "Dados do grupo"),
@@ -197,15 +198,36 @@ pub const PT_BR: Catalog = &[
     ("Edit", "Editar"),
     ("Copy selection", "Copiar seleção"),
     ("Copy", "Copiar"),
+    // The composer's right-click menu.
+    ("Cut", "Recortar"),
+    ("Paste", "Colar"),
+    ("Paste as plain text", "Colar como texto simples"),
+    ("Paste image", "Colar imagem"),
+    ("Insert image…", "Inserir imagem…"),
+    ("Bold", "Negrito"),
+    ("Italic", "Itálico"),
+    ("Strikethrough", "Tachado"),
+    ("Monospace", "Monoespaçado"),
+    ("Emoji…", "Emoji…"),
     ("Info", "Dados"),
     ("Delete", "Apagar"),
     ("Select", "Selecionar"),
     ("Copy image", "Copiar imagem"),
     ("Save as…", "Salvar como…"),
     ("Download", "Baixar"),
-    ("Download all", "Baixar tudo"),
-    ("Save all…", "Salvar tudo…"),
-    ("Save all here", "Salvar tudo aqui"),
+    (
+        "Download all ({count} remaining) to download folder",
+        "Baixar tudo ({count} restantes) para a pasta de downloads",
+    ),
+    (
+        "Save all ({count} downloaded) to…",
+        "Salvar tudo ({count} baixados) em…",
+    ),
+    ("Save copies here", "Salvar cópias aqui"),
+    (
+        "Save as… to a folder you pick",
+        "Salvar como… numa pasta que você escolher",
+    ),
     ("Show in folder", "Mostrar na pasta"),
     ("Zoom in", "Ampliar"),
     ("Zoom out", "Reduzir"),
@@ -493,8 +515,8 @@ pub const PT_BR: Catalog = &[
     ),
     ("Download folder", "Pasta de downloads"),
     (
-        "Every file downloaded from now on, in a folder for your number, then one for each chat",
-        "Cada arquivo baixado daqui em diante, numa pasta para o seu número, depois uma para cada conversa",
+        "Every file downloaded from now on, in a folder for your number, then one for each chat, then one for the message's date",
+        "Cada arquivo baixado daqui em diante, numa pasta para o seu número, depois uma para cada conversa, depois uma para a data da mensagem",
     ),
     (
         "Downloads go to YAYAChats's own folder. Choose one to keep them in a folder for each chat instead",
@@ -623,18 +645,33 @@ pub const PT_BR: Catalog = &[
     ("Delete these files…", "Apagar estes arquivos…"),
     ("Delete {name} ({size})?", "Apagar {name} ({size})?"),
     (
-        "Delete {count} duplicate copies?",
-        "Apagar {count} cópias duplicadas?",
+        "Delete {count} duplicate copies ({size})?",
+        "Apagar {count} cópias duplicadas ({size})?",
     ),
+    (
+        "One copy of each duplicated file is kept.",
+        "Uma cópia de cada arquivo duplicado é mantida.",
+    ),
+    ("and {count} more", "e mais {count}"),
     (
         "Delete {count} files ({size})?",
         "Apagar {count} arquivos ({size})?",
     ),
     (
         "The files are deleted from this computer. Their messages stay \
-         and the attachments can be downloaded again.",
+         and the attachments can be downloaded again, but they do not \
+         download again on their own.",
         "Os arquivos são apagados deste computador. As mensagens ficam \
-         e os anexos podem ser baixados de novo.",
+         e os anexos podem ser baixados de novo, mas não baixam de novo \
+         sozinhos.",
+    ),
+    (
+        "The files are gone from this computer.",
+        "Os arquivos saíram deste computador.",
+    ),
+    (
+        "{count} files could not be deleted and are still on this computer:",
+        "{count} arquivos não puderam ser apagados e continuam neste computador:",
     ),
     // Keyboard shortcuts.
     ("Find in the chat", "Pesquisar na conversa"),

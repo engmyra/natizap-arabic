@@ -123,6 +123,16 @@ impl Root {
         self.panes.views.values().chain(self.spaces.views())
     }
 
+    /// Every shown pane's conversation with the pane it shows, so what
+    /// is told to a conversation can be read from its open chat.
+    pub(super) fn numbered_pane_views(&self) -> Vec<(Pane, Entity<ConversationView>)> {
+        self.panes
+            .views
+            .iter()
+            .map(|(id, view)| (pane(*id), view.clone()))
+            .collect()
+    }
+
     /// Reads `row`'s chat in a pane split off the focused one, or focuses
     /// the pane already showing it; in the focused pane when it shows no
     /// chat, or when there is no room to split.

@@ -55,6 +55,11 @@ pub const PT_BR: Catalog = &[
     ("You", "Você"),
     ("Your screen", "Sua tela"),
     ("Call", "Chamada"),
+    // The call's small floating window.
+    (
+        "Speaker: {name} (click to change)",
+        "Alto-falante: {name} (clique para trocar)",
+    ),
     // The menu of how the other end is heard.
     ("Volume", "Volume"),
     ("Mute for me", "Silenciar para mim"),

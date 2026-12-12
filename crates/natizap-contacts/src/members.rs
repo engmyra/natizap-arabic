@@ -41,6 +41,12 @@ pub(crate) struct Listed {
     pub(crate) name: String,
     /// Their number, beside a name that is not saved.
     pub(crate) phone: Option<String>,
+    /// Their number as `+` and digits with country code, when the
+    /// group shares it: kept for every member, saved or not, unlike
+    /// `phone`, which the list only shows beside an unsaved name.
+    pub(crate) number: Option<String>,
+    /// Their name is saved in the address book.
+    pub(crate) saved: bool,
     pub(crate) role: Role,
     pub(crate) own: bool,
 }
@@ -79,6 +85,16 @@ pub(crate) fn listed(
                     None,
                 )
             };
+            let number = member
+                .phone
+                .as_ref()
+                .or(Some(&member.address))
+                .and_then(|address| {
+                    let user = address.as_str().strip_suffix("@s.whatsapp.net")?;
+                    user.chars()
+                        .all(|c| c.is_ascii_digit())
+                        .then(|| format!("+{user}"))
+                });
             let entry = Listed {
                 address: member.address.clone(),
                 profile: member
@@ -87,6 +103,8 @@ pub(crate) fn listed(
                     .unwrap_or_else(|| member.address.clone()),
                 name,
                 phone,
+                number,
+                saved: saved.is_some(),
                 role: member.role,
                 own,
             };
@@ -379,6 +397,21 @@ mod tests {
                 ("3@lid", None),
                 ("Bia", None),
                 ("~ Caio", Some("+55 11 91111-1111")),
+            ]
+        );
+        // The number itself is kept for saved contacts too, as
+        // `+` and digits, for the group tools' export.
+        let numbers: Vec<(Option<&str>, bool)> = listed
+            .iter()
+            .map(|member| (member.number.as_deref(), member.saved))
+            .collect();
+        assert_eq!(
+            numbers,
+            [
+                (None, false),
+                (None, false),
+                (Some("+5511922222222"), true),
+                (Some("+5511911111111"), false),
             ]
         );
     }

@@ -1,17 +1,13 @@
 //! The conversation's keyboard shortcuts.
 
 use gpui::actions;
-use natizap_ui::{Hotkey, Shortcut};
+use natizap_ui::{Hotkey, RedoEdit, Shortcut, UndoEdit};
 
 actions!(
     messages,
     [
         /// Opens the search bar of the open conversation.
         FindInChat,
-        /// Takes back the last change to a photo being edited.
-        UndoEdit,
-        /// Makes again the change to a photo last taken back.
-        RedoEdit,
         /// Replies to the message before the one replied to, or to the
         /// latest.
         ReplyEarlier,

@@ -10,7 +10,7 @@ use gpui::{
 };
 use natizap_protocol::ChatId;
 use natizap_ui::Tr as _;
-use natizap_ui::theme::{ActiveTheme as _, Theme};
+use natizap_ui::theme::{ActiveTheme as _, LABEL_COLORS, Theme};
 use natizap_ui::{Button, ButtonVariant, Icon, Menu, avatar, blur_bar, blur_disc, verified_seal};
 
 use super::{CallRequested, ConversationView, ProfileRequested};
@@ -24,6 +24,30 @@ pub(super) const FIND_HEIGHT: f32 = 44.0;
 pub(super) const PINNED_HEIGHT: f32 = 40.0;
 /// Room above the header, and between the pieces of glass under it.
 const GAP: f32 = 6.0;
+/// Tag chips the header shows before the rest fold into a `+N` chip.
+const HEADER_TAGS: usize = 2;
+
+/// A tag kept on the open chat's contact, as the header chips show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderTag {
+    /// What the tag says.
+    pub name: String,
+    /// A key of `natizap_ui::theme::LABEL_COLORS`.
+    pub color: String,
+}
+
+/// What is kept about the open chat's contact, as the header shows it:
+/// the app hands it over ([`ConversationView::set_header_notes`]); the
+/// notes themselves stay in the profile the button asks for. `None`
+/// there hides the button altogether, as for a group.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeaderNotes {
+    /// The contact's tags, in the order they were kept.
+    pub tags: Vec<HeaderTag>,
+    /// Something is kept: a note, a tag, a follow-up or the like, so
+    /// the button wears its dot.
+    pub kept: bool,
+}
 
 /// How far down the messages start, so the first clears the glass over
 /// them: the header, and the find and pinned bars when they show.
@@ -101,11 +125,13 @@ pub(super) fn header(
     members: Option<String>,
     presence: Option<String>,
     agent: Option<SharedString>,
+    notes: Option<&HeaderNotes>,
     pane_buttons: Option<Div>,
     blurred: bool,
     cx: &mut Context<ConversationView>,
 ) -> Stateful<Div> {
     let theme = *cx.theme();
+    let notes = notes.map(|notes| notes_cluster(notes, blurred, theme, cx));
     let subtitle = if chat.id.is_group() {
         Some(members.unwrap_or_else(|| cx.tr("Group").to_owned()))
     } else {
@@ -134,6 +160,7 @@ pub(super) fn header(
                 .flex()
                 .items_center()
                 .gap_1()
+                .children(notes)
                 // Channels and broadcast lists cannot be called.
                 .when(chat.id.is_conversation(), |buttons| {
                     buttons.children(call_buttons(&chat.id, cx))
@@ -193,7 +220,7 @@ fn who(
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
             this.blur_hovered(*hovered, cx);
         }))
-        .on_click(cx.listener(|this, _, _, cx| this.request_profile(cx)))
+        .on_click(cx.listener(|this, _, _, cx| this.request_profile(false, cx)))
         .child(if blurred {
             blur_disc(38.0, theme).into_any_element()
         } else {
@@ -269,6 +296,106 @@ fn subtitle_line(
     }
 }
 
+/// The contact's tags and the button to their notes, beside the call
+/// buttons: the first tags as chips, the rest folded into `+N`, and a
+/// dot on the button while anything is kept. The chips and the dot hide
+/// with a blurred name, as what is kept is private; the button stays.
+fn notes_cluster(
+    notes: &HeaderNotes,
+    blurred: bool,
+    theme: Theme,
+    cx: &mut Context<ConversationView>,
+) -> Div {
+    // The chips shrink before the buttons do, so a narrow pane
+    // folds them to their dots rather than pushing calls out.
+    let mut cluster = div().min_w_0().flex().items_center().gap_1();
+    if !blurred {
+        for (index, tag) in notes.tags.iter().take(HEADER_TAGS).enumerate() {
+            cluster = cluster.child(tag_chip(index, tag, theme, cx));
+        }
+        if notes.tags.len() > HEADER_TAGS {
+            cluster = cluster.child(
+                div()
+                    .id("header-tags-more")
+                    .flex_none()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(rgb(theme.raised))
+                    .text_size(px(11.5))
+                    .text_color(rgb(theme.muted))
+                    .cursor_pointer()
+                    .hover(|chip| chip.bg(rgb(theme.line)))
+                    .on_click(cx.listener(|this, _, _, cx| this.request_profile(true, cx)))
+                    .child(format!("+{}", notes.tags.len() - HEADER_TAGS)),
+            );
+        }
+    }
+    cluster.child(
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                Button::new("chat-notes")
+                    .icon(Icon::Tag)
+                    .variant(ButtonVariant::Ghost)
+                    .round()
+                    .tooltip(cx.tr("Notes & tags"))
+                    .on_click(cx.listener(|this, _, _, cx| this.request_profile(true, cx))),
+            )
+            .when(notes.kept && !blurred, |button| {
+                button.child(
+                    div()
+                        .absolute()
+                        .top(px(3.0))
+                        .right(px(3.0))
+                        .size(px(7.0))
+                        .rounded_full()
+                        .bg(rgb(theme.accent))
+                        .border_1()
+                        .border_color(rgb(theme.pane)),
+                )
+            }),
+    )
+}
+
+/// One tag as the header wears it: its color's dot and its name, cut
+/// short so a long tag cannot crowd the call buttons out.
+fn tag_chip(
+    index: usize,
+    tag: &HeaderTag,
+    theme: Theme,
+    cx: &mut Context<ConversationView>,
+) -> Stateful<Div> {
+    let color = LABEL_COLORS
+        .iter()
+        .find(|(key, _)| *key == tag.color)
+        .map_or(LABEL_COLORS[0].1, |(_, color)| *color);
+    div()
+        .id(("header-tag", index))
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .max_w(px(88.0))
+        .px_2()
+        .py_0p5()
+        .rounded_full()
+        .bg(rgb(theme.raised))
+        .text_size(px(11.5))
+        .cursor_pointer()
+        .hover(|chip| chip.bg(rgb(theme.line)))
+        .on_click(cx.listener(|this, _, _, cx| this.request_profile(true, cx)))
+        .child(
+            div()
+                .size(px(7.0))
+                .flex_none()
+                .rounded_full()
+                .bg(rgb(color)),
+        )
+        .child(div().min_w_0().truncate().child(tag.name.clone()))
+}
+
 /// The buttons that call `peer`, with the camera on and without.
 fn call_buttons(peer: &ChatId, cx: &mut Context<ConversationView>) -> [Button; 2] {
     [true, false].map(|video| {
@@ -323,7 +450,7 @@ impl ConversationView {
                 .action(
                     Icon::Contact,
                     cx.tr(if group { "Group info" } else { "Contact info" }),
-                    act(ConversationView::request_profile),
+                    act(|this, cx| this.request_profile(false, cx)),
                 )
                 .action(
                     Icon::Muted,
@@ -364,10 +491,20 @@ impl ConversationView {
         )
     }
 
+    /// Shows `notes` in the header, as the app hands them over on every
+    /// draw; kept only while they change, as the blur is.
+    pub fn set_header_notes(&mut self, notes: Option<HeaderNotes>, cx: &mut Context<Self>) {
+        if self.header_notes != notes {
+            self.header_notes = notes;
+            cx.notify();
+        }
+    }
+
     /// Asks for the open chat's profile, by its phone-number address when it
     /// has one: WhatsApp answers profile questions about a LID with less,
-    /// and a LID shows no number.
-    pub(super) fn request_profile(&mut self, cx: &mut Context<Self>) {
+    /// and a LID shows no number. With `notes`, the profile opens on the
+    /// notes and tags kept about them.
+    pub(super) fn request_profile(&mut self, notes: bool, cx: &mut Context<Self>) {
         let Some(chat) = self.log.read(cx).open_chat(self.pane) else {
             return;
         };
@@ -381,6 +518,7 @@ impl ConversationView {
             seen_as: chat.id.clone(),
             title: chat.title.clone(),
             verified: chat.verified,
+            notes,
         };
         cx.emit(request);
     }

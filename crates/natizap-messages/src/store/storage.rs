@@ -1,11 +1,15 @@
 //! The attachments the store records on disk, for the storage page:
 //! just what it needs, not whole messages with their previews.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use natizap_protocol::{ChatId, ContentKind};
 
+use rusqlite::params_from_iter;
+
 use super::MessageStore;
+use crate::message::Message;
 
 /// One message's downloaded attachment, as recorded.
 #[derive(Debug, Clone)]
@@ -40,5 +44,25 @@ impl MessageStore {
                 })
             })?
             .collect()
+    }
+
+    /// Which of `messages` had their attachment deleted on the
+    /// storage page: those do not download again on their own.
+    pub(crate) fn forgotten_ids(&self, messages: &[Message]) -> rusqlite::Result<HashSet<String>> {
+        if messages.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let placeholders = vec!["?"; messages.len()].join(", ");
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT id FROM messages \
+             WHERE media_forgotten IS NOT NULL AND id IN ({placeholders})"
+        ))?;
+        let ids = statement
+            .query_map(
+                params_from_iter(messages.iter().map(|message| message.id.as_str())),
+                |row| row.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<HashSet<_>>>()?;
+        Ok(ids)
     }
 }

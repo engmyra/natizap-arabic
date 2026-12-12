@@ -5,9 +5,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>natizap</string>
+    <string>YAYAChats</string>
     <key>CFBundleDisplayName</key>
-    <string>natizap</string>
+    <string>YAYAChats</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.murilinho145sg.natizap</string>
     <key>CFBundleExecutable</key>

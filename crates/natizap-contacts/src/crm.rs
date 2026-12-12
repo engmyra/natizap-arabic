@@ -75,6 +75,9 @@ impl EventEmitter<ContactNotesExportRequested> for ProfilePanel {}
 pub(crate) struct CrmState {
     pub(crate) notes: Option<ContactNotes>,
     pub(crate) editing: Option<Editing>,
+    /// The section shows at the top of the profile, as the chat
+    /// header's tag button opened it, not under the other sections.
+    pub(crate) at_top: bool,
 }
 
 /// The form being edited, with a field per line.
@@ -102,6 +105,17 @@ impl ProfilePanel {
     pub fn set_contact_notes(&mut self, notes: Option<ContactNotes>, cx: &mut Context<Self>) {
         self.crm.notes = notes;
         cx.notify();
+    }
+
+    /// Opens on the notes and tags, ready to edit and at the top of
+    /// the profile, as the chat header's tag button asks. A group and
+    /// yourself keep no notes, so nothing opens for them.
+    pub fn open_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat.is_group() || self.own {
+            return;
+        }
+        self.crm.at_top = true;
+        self.start_editing_notes(window, cx);
     }
 
     /// Opens the form on what is kept now.

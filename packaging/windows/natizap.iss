@@ -1,6 +1,6 @@
 ; The Windows installer. Built by the release workflow:
 ;   iscc /DVersion=0.1.0 /DArch=x86_64 packaging\windows\natizap.iss
-; Installs for the current user only, so natizap can update itself
+; Installs for the current user only, so YAYAChats can update itself
 ; without asking for an administrator.
 
 #ifndef Version
@@ -23,7 +23,7 @@ AppPublisher=YAYAChats
 AppPublisherURL=https://github.com/Murilinho145SG/natizap
 AppSupportURL=https://github.com/Murilinho145SG/natizap/issues
 AppUpdatesURL=https://github.com/Murilinho145SG/natizap/releases
-DefaultDirName={localappdata}\Programs\natizap
+DefaultDirName={localappdata}\Programs\YAYAChats
 DefaultGroupName=YAYAChats
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -32,27 +32,37 @@ ArchitecturesInstallIn64BitMode={#Allowed}
 LicenseFile=..\..\LICENSE
 OutputDir=..\..\dist
 OutputBaseFilename=YAYAChats-{#Version}-{#Arch}-setup
-SetupIconFile=natizap.ico
-UninstallDisplayIcon={app}\natizap.ico
+SetupIconFile=yayachats.ico
+UninstallDisplayName=YAYAChats
+UninstallDisplayIcon={app}\yayachats.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-; An update runs while natizap is open: close it, and open it again after.
+; An update runs while YAYAChats is open: close it, and open it again after.
 CloseApplications=force
 RestartApplications=no
 
+[InstallDelete]
+; An upgrade over a pre-rename install, in the folder Inno reuses for it,
+; must not leave the old executable and icon beside the new ones.
+Type: files; Name: "{app}\natizap.exe"
+Type: files; Name: "{app}\natizap.ico"
+
 [Files]
-Source: "..\..\target\release\natizap.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "natizap.ico"; DestDir: "{app}"; Flags: ignoreversion
+; Cargo still builds natizap.exe; it is installed under the brand name.
+; The data folder, config files and AppUserModelID stay natizap, so
+; existing logins, settings and taskbar pinning survive the rename.
+Source: "..\..\target\release\natizap.exe"; DestDir: "{app}"; DestName: "YAYAChats.exe"; Flags: ignoreversion
+Source: "yayachats.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Icons]
-Name: "{autoprograms}\YAYAChats"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"; AppUserModelID: "natizap"
-Name: "{autodesktop}\YAYAChats"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"; AppUserModelID: "natizap"; Tasks: desktopicon
+Name: "{autoprograms}\YAYAChats"; Filename: "{app}\YAYAChats.exe"; IconFilename: "{app}\yayachats.ico"; AppUserModelID: "natizap"
+Name: "{autodesktop}\YAYAChats"; Filename: "{app}\YAYAChats.exe"; IconFilename: "{app}\yayachats.ico"; AppUserModelID: "natizap"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Run]
-; Without `skipifsilent`, so an update installed silently opens natizap again.
-Filename: "{app}\natizap.exe"; Description: "{cm:LaunchProgram,YAYAChats}"; Flags: nowait postinstall
+; Without `skipifsilent`, so an update installed silently opens YAYAChats again.
+Filename: "{app}\YAYAChats.exe"; Description: "{cm:LaunchProgram,YAYAChats}"; Flags: nowait postinstall

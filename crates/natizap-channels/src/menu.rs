@@ -1,29 +1,78 @@
-//! What a right click on a channel post's media offers, as in chats:
-//! download, open, show in folder, save as, and whether this channel's
-//! media downloads automatically.
+//! What a right click on a channel post offers, as on a chat message:
+//! react, forward, download, open, show in folder, save as, copy its
+//! text or the channel's link. Whether the channel's media downloads
+//! automatically is not here: that is the channel's own setting, on
+//! its name in the list beside (see `pane`).
+
+use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{Context, Pixels, Point};
+use gpui::{ClipboardItem, Context, EventEmitter, Pixels, Point, Window, point, px};
+use natizap_protocol::{ContentKind, Forward};
 use natizap_ui::{Icon, Menu, Tr as _};
 
-use crate::feed::ChannelFeed;
-use crate::media::AutoRule;
+use crate::feed::{ChannelFeed, QUICK_REACTIONS};
 use crate::media::{Then, file_name};
 
+/// The open post menu: which post, where it was clicked, and whether
+/// its reactions fly out beside it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PostMenu {
+    pub(crate) server_id: u64,
+    pub(crate) at: Point<Pixels>,
+    pub(crate) react_open: bool,
+}
+
+/// The user wants to forward a channel post: the app asks which chats
+/// to send it to, through the same picker a chat message forwards by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostForwardRequested {
+    /// What to send again: the post's kind, caption and file.
+    pub forward: Forward,
+    /// The downloaded file, when it is here, so forwarded copies show
+    /// it at once.
+    pub file: Option<PathBuf>,
+}
+
+impl EventEmitter<PostForwardRequested> for ChannelFeed {}
+
 impl ChannelFeed {
-    /// Opens the media menu of post `server_id` at `position`.
-    pub(crate) fn open_media_menu(
+    /// Opens the menu of post `server_id` at `position`.
+    pub(crate) fn open_post_menu(
         &mut self,
         server_id: u64,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.menu = Some((server_id, position));
+        self.menu = Some(PostMenu {
+            server_id,
+            at: position,
+            react_open: false,
+        });
         cx.notify();
     }
 
-    /// Asks where to save post `server_id`'s file, then saves it
-    /// there, downloading it first if it is not here yet.
+    /// Asks the app to forward post `server_id` to chats the user
+    /// picks, as a chat message forwards.
+    pub(crate) fn forward_post(&mut self, server_id: u64, cx: &mut Context<Self>) {
+        let Some(post) = self.shown.iter().find(|post| post.server_id == server_id) else {
+            return;
+        };
+        let forward = Forward {
+            kind: post.kind.unwrap_or(ContentKind::Text),
+            text: post.text.clone(),
+            media: post.media.clone(),
+        };
+        let file = self
+            .book
+            .read(cx)
+            .file_of(server_id)
+            .map(|path| path.to_owned());
+        cx.emit(PostForwardRequested { forward, file });
+    }
+
+    /// Asks where to save post `server_id`'s downloaded file, then
+    /// copies it there.
     pub(crate) fn save_media_as(&mut self, server_id: u64, cx: &mut Context<Self>) {
         let Some(post) = self.shown.iter().find(|post| post.server_id == server_id) else {
             return;
@@ -51,21 +100,37 @@ impl ChannelFeed {
         .detach();
     }
 
-    /// The open media menu, if any.
-    pub(crate) fn media_menu(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (server_id, position) = self.menu?;
-        let (here, busy, rule) = {
+    /// The open post menu, if any, its reactions flying out beside it
+    /// while they show, flipping to the menu's left when the window
+    /// has no room on the right, as a chat's submenus do.
+    pub(crate) fn post_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let open = self.menu?;
+        let server_id = open.server_id;
+        let post = self.shown.iter().find(|post| post.server_id == server_id)?;
+        let (here, busy, link) = {
             let book = self.book.read(cx);
             (
                 book.file_of(server_id).is_some(),
                 book.downloading(server_id),
-                book.auto_rule(),
+                book.open_channel()
+                    .and_then(|channel| channel.invite.clone())
+                    .map(|invite| format!("https://whatsapp.com/channel/{invite}")),
             )
         };
+        let (has_media, text, own) = (
+            post.media.is_some() && post.kind.is_some(),
+            post.text.clone().filter(|text| !text.trim().is_empty()),
+            post.own_reaction.clone(),
+        );
+        let forwardable = post.kind.is_some() || text.is_some();
         let view = cx.weak_entity();
         let act = |then: Then| {
             let view = view.clone();
-            move |_: &mut gpui::Window, cx: &mut gpui::App| {
+            move |_: &mut Window, cx: &mut gpui::App| {
                 let _ = view.update(cx, |feed, cx| {
                     feed.menu = None;
                     feed.book
@@ -73,54 +138,136 @@ impl ChannelFeed {
                 });
             }
         };
-        let mut menu = Menu::new();
-        if !here && !busy {
-            menu = menu.action(Icon::Download, cx.tr("Download"), act(Then::Keep));
-        }
-        menu = menu
-            .action(Icon::PopOut, cx.tr("Open file"), act(Then::Open))
-            .action(
-                Icon::Archive,
-                cx.tr("Show in folder"),
-                act(Then::ShowInFolder),
-            );
-        let saving = view.clone();
-        menu = menu
-            .action(Icon::Download, cx.tr("Save as…"), move |_, cx| {
-                let _ = saving.update(cx, |feed, cx| {
-                    feed.menu = None;
-                    feed.save_media_as(server_id, cx);
-                });
+        let mut menu = Menu::new()
+            .on_dismiss({
+                let view = view.clone();
+                move |_, cx| {
+                    let _ = view.update(cx, |feed, cx| {
+                        feed.menu = None;
+                        cx.notify();
+                    });
+                }
             })
-            .separator();
-        for (choice, label) in [
-            (AutoRule::Default, "Download files automatically: Default"),
-            (AutoRule::Always, "Download files automatically: Always"),
-            (AutoRule::Never, "Download files automatically: Never"),
-        ] {
+            .submenu(Icon::Emoji, cx.tr("React"), open.react_open, {
+                let view = view.clone();
+                move |_, cx| {
+                    let _ = view.update(cx, |feed, cx| {
+                        if let Some(menu) = &mut feed.menu {
+                            menu.react_open = true;
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+        if forwardable {
             let view = view.clone();
-            let label = if rule == choice {
-                format!("✓ {}", cx.tr(label))
-            } else {
-                cx.tr(label).to_string()
-            };
-            menu = menu.action(Icon::Download, label, move |_, cx| {
+            menu = menu.action(Icon::Forward, cx.tr("Forward"), move |_, cx| {
                 let _ = view.update(cx, |feed, cx| {
                     feed.menu = None;
-                    feed.book
-                        .update(cx, |book, cx| book.set_auto_rule(choice, cx));
+                    feed.forward_post(server_id, cx);
                 });
             });
         }
-        let closing = view;
-        Some(
-            menu.on_dismiss(move |_, cx| {
-                let _ = closing.update(cx, |feed, cx| {
+        if has_media {
+            menu = menu.separator();
+            if !here && !busy {
+                menu = menu.action(
+                    Icon::Download,
+                    cx.tr("Download to download folder"),
+                    act(Then::Keep),
+                );
+            }
+            menu = menu
+                .action(Icon::PopOut, cx.tr("Open file"), act(Then::Open))
+                .action(
+                    Icon::Archive,
+                    cx.tr("Show in folder"),
+                    act(Then::ShowInFolder),
+                );
+            if here {
+                let saving = view.clone();
+                menu = menu.action(
+                    Icon::Archive,
+                    cx.tr("Save as… to a folder you pick"),
+                    move |_, cx| {
+                        let _ = saving.update(cx, |feed, cx| {
+                            feed.menu = None;
+                            feed.save_media_as(server_id, cx);
+                        });
+                    },
+                );
+            }
+        }
+        if text.is_some() || link.is_some() {
+            menu = menu.separator();
+        }
+        if let Some(text) = text {
+            let view = view.clone();
+            menu = menu.action(Icon::Copy, cx.tr("Copy text"), move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                let _ = view.update(cx, |feed, cx| {
                     feed.menu = None;
                     cx.notify();
                 });
+            });
+        }
+        if let Some(link) = link {
+            let view = view.clone();
+            menu = menu.action(Icon::Link, cx.tr("Copy channel link"), move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                let _ = view.update(cx, |feed, cx| {
+                    feed.menu = None;
+                    cx.notify();
+                });
+            });
+        }
+        if !open.react_open {
+            return Some(menu.at(open.at).into_any_element());
+        }
+        // The reactions, the account's own ticked; picking it again
+        // takes it back, as the chips under the post do.
+        let mut flyout = Menu::new();
+        for emoji in QUICK_REACTIONS {
+            let view = view.clone();
+            let label = if own.as_deref() == Some(emoji) {
+                format!("✓ {emoji}")
+            } else {
+                emoji.to_owned()
+            };
+            flyout = flyout.action(Icon::Emoji, label, move |_, cx| {
+                let _ = view.update(cx, |feed, cx| {
+                    feed.menu = None;
+                    feed.book
+                        .update(cx, |book, cx| book.react(server_id, emoji, cx));
+                });
+            });
+        }
+        let room = window.viewport_size().width - px(8.0);
+        let flipped =
+            open.at.x + menu.estimated_width() + px(4.0) + flyout.estimated_width() > room;
+        let anchor = if flipped {
+            point(open.at.x - flyout.estimated_width() - px(4.0), open.at.y)
+        } else {
+            open.at
+        };
+        // Hiding the flyout once the pointer moves away from it and
+        // its parent, only while this menu is still the one showing,
+        // so a hide counting down cannot close a flyout opened since.
+        let at = open.at;
+        Some(
+            menu.flyout(flyout, flipped, move |_, cx| {
+                let _ = view.update(cx, |feed, cx| {
+                    if let Some(menu) = &mut feed.menu
+                        && menu.server_id == server_id
+                        && menu.at == at
+                        && menu.react_open
+                    {
+                        menu.react_open = false;
+                        cx.notify();
+                    }
+                });
             })
-            .at(position)
+            .at(anchor)
             .into_any_element(),
         )
     }

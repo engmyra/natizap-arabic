@@ -16,12 +16,13 @@ use std::collections::{HashMap, HashSet};
 use natizap_profiles::ProfilePictures;
 use natizap_protocol::{ChatAction, ChatId};
 
-use crate::filters::{Filter, chips, none_shown, search_field};
+use crate::filters::{Filter, chips, none_shown};
 use crate::list::{ChatList, ChatRow};
 
 mod dragging;
 mod folders;
 mod followups;
+mod header;
 mod labels;
 mod menu;
 mod row;
@@ -32,6 +33,7 @@ mod stepping;
 pub use dragging::DraggedChat;
 pub use folders::LockedChatsRequested;
 use folders::{ARCHIVE_ABOUT, Folder, LOCKED_ABOUT, SNOOZED_ABOUT, folder_header};
+pub use header::{HideChatsRequested, NewChatRequested};
 use labels::{LabelForm, dot_color};
 use menu::ChatPopup;
 pub use menu::{ChatForgotten, EarlierRequested, LetThroughToggled, LockPasswordRequested};
@@ -330,7 +332,7 @@ impl Render for ChatListView {
                         .child(cx.tr("Chats")),
                 ),
             })
-            .child(search_field(&self.search, theme))
+            .child(self.search_row(theme, cx))
             .when(self.folder == Folder::Chats, |panel| {
                 panel.child(div().pt_2p5().child(chips(
                     self.filter,

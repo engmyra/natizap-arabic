@@ -1,12 +1,16 @@
 //! Where a channel post's attachment lives once downloaded, and
-//! downloading it. Channel media is never fetched on sight by default:
-//! a press downloads it, as in chats when automatic downloads are off.
+//! downloading it: in the chosen download folder under the
+//! account's number, the channel's name and the post's local date
+//! (`YYYY-MM-DD`), as chat downloads are laid out; files in the
+//! older layouts keep being found where they are. Channel media
+//! is never fetched on sight by default: a press downloads it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Context};
-use natizap_protocol::{Channel, ContentKind, Media};
+use chrono::{Local, TimeZone as _};
+use gpui::{AppContext as _, ClipboardItem, Context, Image, ImageFormat};
+use natizap_protocol::{Channel, ChatId, ContentKind, Media};
 
 use crate::book::{ChannelBook, lock};
 use crate::store::Post;
@@ -22,6 +26,8 @@ pub(crate) enum Then {
     ShowInFolder,
     /// Copy it to this path, where the user asked to save it.
     SaveAs(PathBuf),
+    /// Put the picture itself on the clipboard.
+    CopyImage,
 }
 
 /// The downloads of the open channel's posts, by post.
@@ -95,31 +101,38 @@ impl ChannelBook {
     pub(crate) fn auto_rule(&self) -> AutoRule {
         self.open
             .as_ref()
-            .and_then(|open| self.auto_rules.get(open))
-            .copied()
-            .unwrap_or_default()
+            .map_or_else(AutoRule::default, |open| self.auto_rule_of(open))
     }
 
-    /// Sets the open channel's automatic-download rule.
-    pub(crate) fn set_auto_rule(&mut self, rule: AutoRule, cx: &mut Context<Self>) {
-        let Some(channel) = self.open.clone() else {
-            return;
-        };
+    /// `channel`'s automatic-download rule, open or not: its name's
+    /// menu in the list sets it without opening the channel first.
+    pub(crate) fn auto_rule_of(&self, channel: &ChatId) -> AutoRule {
+        self.auto_rules.get(channel).copied().unwrap_or_default()
+    }
+
+    /// Sets `channel`'s automatic-download rule; the open channel set
+    /// to Always starts downloading what is shown at once.
+    pub(crate) fn set_auto_rule_for(
+        &mut self,
+        channel: &ChatId,
+        rule: AutoRule,
+        cx: &mut Context<Self>,
+    ) {
         match rule {
             AutoRule::Default => {
-                self.auto_rules.remove(&channel);
+                self.auto_rules.remove(channel);
             }
             rule => {
                 self.auto_rules.insert(channel.clone(), rule);
             }
         }
         if let Some(mut store) = lock(self.store.as_ref())
-            && let Err(error) = store.set_auto_rule(&channel, rule.key())
+            && let Err(error) = store.set_auto_rule(channel, rule.key())
         {
             tracing::error!(%error, "could not keep a channel's download rule");
         }
         cx.notify();
-        if rule == AutoRule::Always {
+        if rule == AutoRule::Always && self.open.as_ref() == Some(channel) {
             self.download_on_sight(cx);
         }
     }
@@ -178,8 +191,7 @@ impl ChannelBook {
             if post.media.is_none() || self.downloads.files.contains_key(&post.server_id) {
                 continue;
             }
-            let path = self.target(&channel, post);
-            if path.exists() {
+            if let Some(path) = self.existing(&channel, post) {
                 self.downloads.files.insert(post.server_id, path);
             }
         }
@@ -199,9 +211,15 @@ impl ChannelBook {
         let (Some(kind), Some(media)) = (post.kind, post.media.clone()) else {
             return;
         };
-        if let Some(file) = self.downloads.files.get(&server_id).cloned()
-            && file.exists()
+        if let Some(file) = self
+            .downloads
+            .files
+            .get(&server_id)
+            .cloned()
+            .filter(|file| file.exists())
+            .or_else(|| self.existing(&channel, post))
         {
+            self.downloads.files.insert(server_id, file.clone());
             act(&then, &file, cx);
             return;
         }
@@ -241,21 +259,55 @@ impl ChannelBook {
         .detach();
     }
 
-    /// Where `post`'s file lives in `channel`: the folder the user
-    /// chose for downloads, under the account's number and the
-    /// channel's name as chat downloads are laid out, or natizap's own
-    /// media folder when no folder was chosen (or the account's number
-    /// is not known yet, so accounts never mix in one channel folder).
+    /// Where `post`'s file goes in `channel` when it downloads: the
+    /// chosen folder under the account's number, the channel's name
+    /// and the post's local date, or natizap's own media folder when
+    /// no folder was chosen (or the number is not known yet, so
+    /// accounts never mix). A date that cannot be read keeps the
+    /// channel's folder itself, as before date folders.
     fn target(&self, channel: &Channel, post: &Post) -> PathBuf {
         let folder = match (self.chosen_folder(), self.own_folder()) {
-            (Some(chosen), Some(account)) => chosen.join(account).join(folder_name(&channel.name)),
-            _ => self
-                .dir
-                .join("media")
-                .join("channels")
-                .join(folder_name(&channel.name)),
+            (Some(chosen), Some(account)) => {
+                let folder = chosen.join(account).join(folder_name(&channel.name));
+                match date_folder_name(post.sent_at) {
+                    Some(date) => folder.join(date),
+                    None => folder,
+                }
+            }
+            _ => self.internal_folder(channel),
         };
         folder.join(file_name(post))
+    }
+
+    /// `post`'s file where it already is, if it is: its date folder
+    /// first, then where downloads went before date folders and
+    /// before each account got its own folder, then natizap's own
+    /// media folder. Looked in, never written to.
+    fn existing(&self, channel: &Channel, post: &Post) -> Option<PathBuf> {
+        let name = file_name(post);
+        let mut candidates = vec![self.target(channel, post)];
+        if let Some(chosen) = self.chosen_folder() {
+            if let Some(account) = self.own_folder() {
+                candidates.push(
+                    chosen
+                        .join(account)
+                        .join(folder_name(&channel.name))
+                        .join(&name),
+                );
+            }
+            candidates.push(chosen.join(folder_name(&channel.name)).join(&name));
+        }
+        candidates.push(self.internal_folder(channel).join(&name));
+        candidates.into_iter().find(|path| path.exists())
+    }
+
+    /// Natizap's own folder for `channel`'s files, used while no
+    /// download folder is chosen.
+    fn internal_folder(&self, channel: &Channel) -> PathBuf {
+        self.dir
+            .join("media")
+            .join("channels")
+            .join(folder_name(&channel.name))
     }
 
     /// The download folder chosen in the chat settings, read afresh so
@@ -288,12 +340,77 @@ fn act(then: &Then, file: &Path, cx: &mut Context<ChannelBook>) {
         Then::SaveAs(dest) => {
             let (from, dest) = (file.to_owned(), dest.clone());
             cx.background_spawn(async move {
+                // Saving onto the file itself would empty it.
+                if same_file(&from, &dest) {
+                    return;
+                }
                 if let Err(error) = std::fs::copy(&from, &dest) {
                     tracing::warn!(%error, "could not save a channel post's media");
                 }
             })
             .detach();
         }
+        Then::CopyImage => {
+            let file = file.to_owned();
+            let reading = cx.background_spawn(async move { std::fs::read(&file) });
+            cx.spawn(async move |_, cx| match reading.await {
+                Ok(bytes) => {
+                    let Some(format) = picture_format(&bytes) else {
+                        tracing::warn!("cannot copy: the file is not a picture");
+                        return;
+                    };
+                    let image = Image::from_bytes(format, bytes);
+                    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
+                }
+                Err(error) => tracing::warn!(%error, "could not read a picture to copy"),
+            })
+            .detach();
+        }
+    }
+}
+
+/// A picture file's format, from its first bytes.
+fn picture_format(bytes: &[u8]) -> Option<ImageFormat> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
+        [0xFF, 0xD8, 0xFF, ..] => Some(ImageFormat::Jpeg),
+        [b'G', b'I', b'F', b'8', ..] => Some(ImageFormat::Gif),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some(ImageFormat::Webp),
+        [b'B', b'M', ..] => Some(ImageFormat::Bmp),
+        [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => Some(ImageFormat::Tiff),
+        _ => None,
+    }
+}
+
+/// A post's date folder name, `YYYY-MM-DD` in local time, from
+/// when it was sent in Unix seconds; nothing when that moment
+/// cannot be read as a local date.
+fn date_folder_name(sent_at: i64) -> Option<String> {
+    Local
+        .timestamp_opt(sent_at, 0)
+        .single()
+        .map(|sent| sent.format("%Y-%m-%d").to_string())
+}
+
+/// Whether `from` and `dest` are the same file on disk.
+pub(crate) fn same_file(from: &Path, dest: &Path) -> bool {
+    match (std::fs::canonicalize(from), std::fs::canonicalize(dest)) {
+        (Ok(from), Ok(dest)) => from == dest,
+        _ => from == dest,
     }
 }
 

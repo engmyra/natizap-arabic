@@ -5,12 +5,9 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{
-    Animation, AnimationExt as _, Div, FontWeight, Transformation, bounce, div, ease_in_out, px,
-    rgb, size, svg,
-};
+use gpui::{Animation, AnimationExt as _, Div, FontWeight, bounce, div, ease_in_out, px, rgb};
 
-use crate::Icon;
+use crate::brand_icon;
 use crate::motion::{ease_out, rise_in_after};
 use crate::theme::{DISPLAY_FONT, Theme};
 
@@ -41,7 +38,7 @@ pub fn splash(leaving: bool, theme: Theme) -> impl IntoElement {
         .justify_center()
         .gap_4()
         .bg(rgb(theme.deep))
-        .child(mark(leaving, theme))
+        .child(mark(leaving))
         .child(rise_in_after(
             "splash-name",
             div()
@@ -68,12 +65,11 @@ pub fn splash(leaving: bool, theme: Theme) -> impl IntoElement {
 }
 
 /// The mark: popping in, overshooting a little and settling; growing a
-/// touch as the splash leaves, as if it opened into the app.
-fn mark(leaving: bool, theme: Theme) -> impl IntoElement {
-    let mark = svg()
-        .path(Icon::Logo.path())
-        .size(px(MARK))
-        .text_color(rgb(theme.accent));
+/// touch as the splash leaves, as if it opened into the app. The picture
+/// has no transformation of its own, so the square holding it grows and
+/// shrinks inside a fixed one, and nothing around it moves.
+fn mark(leaving: bool) -> impl IntoElement {
+    let mark = div().size(px(MARK)).flex().items_center().justify_center();
     if leaving {
         return mark
             .with_animation(
@@ -81,7 +77,7 @@ fn mark(leaving: bool, theme: Theme) -> impl IntoElement {
                 Animation::new(SPLASH_OUT).with_easing(ease_out),
                 |mark, delta| {
                     let scale = 1.0 + 0.08 * delta;
-                    mark.with_transformation(Transformation::scale(size(scale, scale)))
+                    mark.child(div().size(px(MARK * scale)).child(brand_icon()))
                 },
             )
             .into_any_element();
@@ -91,8 +87,8 @@ fn mark(leaving: bool, theme: Theme) -> impl IntoElement {
         Animation::new(MARK_IN).with_easing(overshoot),
         |mark, delta| {
             let scale = 0.6 + 0.4 * delta;
-            mark.with_transformation(Transformation::scale(size(scale, scale)))
-                .opacity(delta.clamp(0.0, 1.0))
+            mark.opacity(delta.clamp(0.0, 1.0))
+                .child(div().size(px(MARK * scale)).child(brand_icon()))
         },
     )
     .into_any_element()

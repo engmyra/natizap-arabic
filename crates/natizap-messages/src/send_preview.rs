@@ -12,14 +12,11 @@ use gpui::{
 };
 use natizap_protocol::ContentKind;
 use natizap_ui::Tr as _;
-use natizap_ui::{FilesPasted, Submitted, TextInput};
+use natizap_ui::{EditCancelled, EditDone, FilesPasted, ImageEditor, Submitted, TextInput};
 
 use natizap_outbox::kind_of;
 
-mod editor;
 mod render;
-
-use editor::{EditCancelled, EditDone, ImageEditor};
 
 /// The most files sent at once, as on the phone.
 pub(crate) const MOST_FILES: usize = 30;
@@ -356,29 +353,32 @@ fn read_details(path: &Path, as_document: bool) -> (Option<u64>, Option<Arc<Imag
     (size, still)
 }
 
-/// Writes pasted pictures, which have no file, to files of their own.
+/// Longest side a pasted picture keeps; a screenshot wider than this is
+/// scaled down, as the phone does with photos it sends.
+const PASTED_SIDE: u32 = 2560;
+
+/// Writes pasted pictures, which have no file, to files of their own. A
+/// screenshot arrives as a huge BMP, which WhatsApp would send as a
+/// document with no preview, so anything that is not already a photo
+/// format (or is larger than [`PASTED_SIDE`]) is re-encoded as PNG and
+/// goes out as a photo with a preview. A GIF keeps its animation.
 pub(crate) fn write_pasted(images: &[Image]) -> Vec<PathBuf> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis());
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     images
         .iter()
-        .enumerate()
-        .filter_map(|(index, image)| {
-            let extension = match image.format() {
-                ImageFormat::Png => "png",
-                ImageFormat::Jpeg => "jpg",
-                ImageFormat::Webp => "webp",
-                ImageFormat::Gif => "gif",
-                ImageFormat::Bmp => "bmp",
-                ImageFormat::Tiff => "tiff",
-                ImageFormat::Svg => "svg",
-                ImageFormat::Ico => "ico",
-                ImageFormat::Pnm => "pnm",
-            };
-            let path =
-                std::env::temp_dir().join(format!("natizap-pasted-{stamp}-{index}.{extension}"));
-            match std::fs::write(&path, image.bytes()) {
+        .filter_map(|image| {
+            let (extension, bytes) = pasted_file(image);
+            // Two pastes in the same second must not take one another's
+            // file: the preview would skip the second as already staged.
+            let mut path =
+                std::env::temp_dir().join(format!("yayachats-pasted-{stamp}.{extension}"));
+            let mut suffix = 2;
+            while path.exists() {
+                path = std::env::temp_dir()
+                    .join(format!("yayachats-pasted-{stamp}-{suffix}.{extension}"));
+                suffix += 1;
+            }
+            match std::fs::write(&path, &bytes) {
                 Ok(()) => Some(path),
                 Err(error) => {
                     tracing::warn!(%error, "could not keep a pasted picture");
@@ -387,6 +387,57 @@ pub(crate) fn write_pasted(images: &[Image]) -> Vec<PathBuf> {
             }
         })
         .collect()
+}
+
+/// A pasted picture as a file to send: its extension and bytes, PNG
+/// unless it already is a reasonably sized photo or an animated GIF.
+/// One that cannot be decoded keeps its own bytes and format.
+fn pasted_file(image: &Image) -> (&'static str, Vec<u8>) {
+    let own = match image.format() {
+        ImageFormat::Png => Some("png"),
+        ImageFormat::Jpeg => Some("jpg"),
+        ImageFormat::Webp => Some("webp"),
+        ImageFormat::Gif => Some("gif"),
+        _ => None,
+    };
+    let decoded = image::load_from_memory(image.bytes());
+    match decoded {
+        Ok(picture) => {
+            let (width, height) = (picture.width(), picture.height());
+            if let Some(extension) = own
+                && (extension == "gif" || (width <= PASTED_SIDE && height <= PASTED_SIDE))
+            {
+                return (extension, image.bytes().to_vec());
+            }
+            let picture = if width > PASTED_SIDE || height > PASTED_SIDE {
+                picture.thumbnail(PASTED_SIDE, PASTED_SIDE)
+            } else {
+                picture
+            };
+            let mut png = std::io::Cursor::new(Vec::new());
+            match picture.write_to(&mut png, image::ImageFormat::Png) {
+                Ok(()) => ("png", png.into_inner()),
+                Err(error) => {
+                    tracing::warn!(%error, "could not turn a pasted picture into a PNG");
+                    own.map_or(("bin", image.bytes().to_vec()), |extension| {
+                        (extension, image.bytes().to_vec())
+                    })
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not read a pasted picture");
+            let extension = match image.format() {
+                ImageFormat::Bmp => "bmp",
+                ImageFormat::Tiff => "tiff",
+                ImageFormat::Svg => "svg",
+                ImageFormat::Ico => "ico",
+                ImageFormat::Pnm => "pnm",
+                _ => own.unwrap_or("bin"),
+            };
+            (extension, image.bytes().to_vec())
+        }
+    }
 }
 
 #[cfg(test)]

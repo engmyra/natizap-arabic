@@ -1,27 +1,39 @@
-//! The photo editor the send preview opens on a photo: cut it down, turn
-//! or mirror it, draw on it, write on it and hide parts of it, with undo,
-//! before it is sent. A small copy is edited on screen; the full photo
-//! gets the same steps when the user is done, written to a file of its
-//! own that takes the original's place.
+//! The photo editor, opened on a photo before it is sent or from a
+//! viewer: cut it down, turn or mirror it, filter and adjust it, draw,
+//! shape, highlight, write, stamp and number on it, hide parts of it,
+//! frame or watermark it, with undo over every step. A small copy is
+//! edited on screen; the full photo gets the same steps when the user
+//! is done, written to a file of its own.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::TextInput;
 use gpui::prelude::*;
 use gpui::{
     Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, RenderImage, Task,
-    Window,
+    Window, actions,
 };
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, Frame, ImageDecoder as _, ImageReader, RgbaImage, imageops};
-use natizap_ui::TextInput;
+
+actions!(
+    image_editor,
+    [
+        /// Takes back the last change to a photo being edited.
+        UndoEdit,
+        /// Makes again the change to a photo last taken back.
+        RedoEdit
+    ]
+);
 
 use burn::Fonts;
-use edit::{Area, Op, Spot, apply, float, whole};
+use edit::{Area, Op, ShapeKind, Spot, apply, float, whole};
 
 mod burn;
+mod choices;
 mod edit;
 mod pointer;
 mod render;
@@ -37,7 +49,7 @@ const CORNER_REACH: f32 = 16.0;
 
 /// The colors lines and words are drawn in. They are the photo's content,
 /// not the interface's, so they stay the same whatever theme is in use.
-pub(super) const INKS: [u32; 7] = [
+pub(crate) const INKS: [u32; 7] = [
     0x00ff_ffff,
     0x0016_1616,
     0x00e5_3935,
@@ -49,24 +61,105 @@ pub(super) const INKS: [u32; 7] = [
 
 /// The user is done: the edited photo is at this path.
 #[derive(Debug, Clone)]
-pub(super) struct EditDone(pub(super) PathBuf);
+pub struct EditDone(pub PathBuf);
 
 /// The user left the editor without changing the photo.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct EditCancelled;
+pub struct EditCancelled;
 
 /// What a press on the photo does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Tool {
+pub(crate) enum Tool {
     Crop,
     Draw,
+    Shape,
+    Highlight,
     Text,
+    Stamp,
+    Marker,
+    Mosaic,
     Hide,
+    Eraser,
+    Eyedropper,
+    Adjust,
+    Filter,
+    Border,
+    Watermark,
+    Export,
+}
+
+/// The emoji offered as stamps.
+pub(crate) const STAMPS: [&str; 10] = [
+    "\u{1f600}",
+    "\u{2764}\u{fe0f}",
+    "\u{1f44d}",
+    "\u{1f525}",
+    "\u{2b50}",
+    "\u{2705}",
+    "\u{274c}",
+    "\u{26a0}\u{fe0f}",
+    "\u{1f389}",
+    "\u{1f4cd}",
+];
+
+/// How the edited photo is written: its format, longest side (0 keeps
+/// the photo's, up to the sent cap) and JPEG quality.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Export {
+    pub(crate) png: Option<bool>,
+    pub(crate) max_side: u32,
+    pub(crate) quality: u8,
+}
+
+impl Default for Export {
+    fn default() -> Self {
+        Self {
+            png: None,
+            max_side: 0,
+            quality: 92,
+        }
+    }
+}
+
+/// The sliders being moved, not yet put on the photo: each -1 to 1 (0
+/// neutral), sharpen and blur 0 to 1, straighten in degrees.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Adjusting {
+    pub(crate) brightness: f32,
+    pub(crate) contrast: f32,
+    pub(crate) saturation: f32,
+    pub(crate) sharpen: f32,
+    pub(crate) blur: f32,
+    pub(crate) straighten: f32,
+}
+
+impl Adjusting {
+    fn pending(self) -> Vec<Op> {
+        let mut ops = Vec::new();
+        if self.straighten != 0.0 {
+            ops.push(Op::Straighten(self.straighten));
+        }
+        if self.brightness != 0.0
+            || self.contrast != 0.0
+            || self.saturation != 0.0
+            || self.sharpen != 0.0
+            || self.blur != 0.0
+        {
+            ops.push(Op::Adjust {
+                brightness: self.brightness,
+                contrast: self.contrast,
+                saturation: self.saturation,
+                sharpen: self.sharpen,
+                blur: self.blur,
+            });
+        }
+        ops
+    }
 }
 
 /// The shape a crop keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Ratio {
+pub(crate) enum Ratio {
     Free,
     Square,
     Classic,
@@ -74,7 +167,7 @@ pub(super) enum Ratio {
 }
 
 impl Ratio {
-    pub(super) const ALL: [Self; 4] = [Self::Free, Self::Square, Self::Classic, Self::Wide];
+    pub(crate) const ALL: [Self; 4] = [Self::Free, Self::Square, Self::Classic, Self::Wide];
 
     /// Width over height.
     fn value(self) -> Option<f32> {
@@ -86,7 +179,7 @@ impl Ratio {
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Free => "Free",
             Self::Square => "1:1",
@@ -98,17 +191,17 @@ impl Ratio {
 
 /// How thick lines are and how big words are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Weight {
+pub(crate) enum Weight {
     Thin,
     Medium,
     Thick,
 }
 
 impl Weight {
-    pub(super) const ALL: [Self; 3] = [Self::Thin, Self::Medium, Self::Thick];
+    pub(crate) const ALL: [Self; 3] = [Self::Thin, Self::Medium, Self::Thick];
 
     /// A line's width, as a fraction of the photo's shorter side.
-    pub(super) fn line(self) -> f32 {
+    pub(crate) fn line(self) -> f32 {
         match self {
             Self::Thin => 0.006,
             Self::Medium => 0.012,
@@ -117,7 +210,7 @@ impl Weight {
     }
 
     /// Words' height, as a fraction of the photo's shorter side.
-    pub(super) fn text(self) -> f32 {
+    pub(crate) fn text(self) -> f32 {
         match self {
             Self::Thin => 0.045,
             Self::Medium => 0.07,
@@ -130,6 +223,9 @@ impl Weight {
 #[derive(Debug, Clone)]
 enum Drag {
     Line(Vec<Spot>),
+    Mosaic(Vec<Spot>),
+    Erase(Vec<Spot>),
+    Shape { from: Spot, to: Spot },
     Hide { from: Spot, to: Spot },
     CropNew { from: Spot },
     CropCorner { fixed: Spot },
@@ -154,24 +250,40 @@ struct Writing {
 
 /// The photo editor.
 #[derive(Debug)]
-pub(super) struct ImageEditor {
+pub struct ImageEditor {
     source: PathBuf,
     fonts: Fonts,
     /// The small copy edited on screen, once read.
     base: Option<Arc<RgbaImage>>,
     ops: Vec<Op>,
-    undone: Vec<Op>,
+    /// The steps as they were before each change, for undo; snapshots,
+    /// so erasing several marks at once undoes as one.
+    past: Vec<Vec<Op>>,
+    future: Vec<Vec<Op>>,
     /// The small copy with every step applied, ready to draw.
     shown: Option<Arc<RenderImage>>,
+    /// The shown picture's pixels, for the eyedropper.
+    shown_pixels: Option<Arc<RgbaImage>>,
     /// Pictures drawn before, to free from the GPU at the next frame.
     retired: Vec<Arc<RenderImage>>,
     /// The shown picture's width over its height.
     aspect: f32,
     rendering: Option<Task<()>>,
     tool: Tool,
-    ink: usize,
+    /// The color marks are drawn in (0xRRGGBB): an ink, or one picked
+    /// from the photo.
+    color: u32,
     weight: Weight,
     ratio: Ratio,
+    shape: ShapeKind,
+    filled: bool,
+    stamp: &'static str,
+    pill: bool,
+    adjusting: Adjusting,
+    watermark: Entity<TextInput>,
+    watermark_corner: u8,
+    watermark_opacity: f32,
+    export: Export,
     /// The crop being chosen, while cropping.
     crop: Area,
     drag: Option<Drag>,
@@ -193,7 +305,7 @@ impl Focusable for ImageEditor {
 
 impl ImageEditor {
     /// Opens the photo at `source`, reading it off the UI thread.
-    pub(super) fn new(source: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(source: PathBuf, cx: &mut Context<Self>) -> Self {
         let path = source.clone();
         cx.spawn(async move |this, cx| {
             let read = cx
@@ -225,15 +337,26 @@ impl ImageEditor {
             fonts: Fonts::new(),
             base: None,
             ops: Vec::new(),
-            undone: Vec::new(),
+            past: Vec::new(),
+            future: Vec::new(),
             shown: None,
+            shown_pixels: None,
             retired: Vec::new(),
             aspect: 1.0,
             rendering: None,
             tool: Tool::Draw,
-            ink: 2,
+            color: INKS[2],
             weight: Weight::Medium,
             ratio: Ratio::Free,
+            shape: ShapeKind::Arrow,
+            filled: false,
+            stamp: STAMPS[0],
+            pill: false,
+            adjusting: Adjusting::default(),
+            watermark: cx.new(|cx| TextInput::new("Watermark text", cx)),
+            watermark_corner: 3,
+            watermark_opacity: 0.7,
+            export: Export::default(),
             crop: Area::WHOLE,
             drag: None,
             writing: None,
@@ -249,23 +372,31 @@ impl ImageEditor {
         let Some(base) = self.base.clone() else {
             return;
         };
-        let ops = self.ops.clone();
+        let mut ops = self.ops.clone();
+        ops.extend(self.adjusting.pending());
         let fonts = self.fonts.clone();
         self.rendering = Some(cx.spawn(async move |this, cx| {
             let picture = cx
                 .background_spawn(async move {
-                    let mut image = apply((*base).clone(), &ops, &fonts);
+                    let image = apply((*base).clone(), &ops, &fonts);
                     let aspect = float(image.width()) / float(image.height().max(1));
+                    let pixels = Arc::new(image);
+                    let mut bgra = (*pixels).clone();
                     // GPUI takes pictures as BGRA.
-                    for pixel in image.pixels_mut() {
+                    for pixel in bgra.pixels_mut() {
                         pixel.0.swap(0, 2);
                     }
-                    (Arc::new(RenderImage::new(vec![Frame::new(image)])), aspect)
+                    (
+                        Arc::new(RenderImage::new(vec![Frame::new(bgra)])),
+                        pixels,
+                        aspect,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let (picture, aspect) = picture;
+                let (picture, pixels, aspect) = picture;
                 this.retired.extend(this.shown.replace(picture));
+                this.shown_pixels = Some(pixels);
                 this.aspect = aspect;
                 cx.notify();
             });
@@ -273,115 +404,51 @@ impl ImageEditor {
     }
 
     fn push(&mut self, op: Op, cx: &mut Context<Self>) {
-        self.ops.push(op);
-        self.undone.clear();
+        let mut ops = self.ops.clone();
+        ops.push(op);
+        self.commit(ops, cx);
+    }
+
+    /// Takes `ops` as the steps, remembering what they replace for undo.
+    fn commit(&mut self, ops: Vec<Op>, cx: &mut Context<Self>) {
+        if ops == self.ops {
+            return;
+        }
+        self.past.push(std::mem::replace(&mut self.ops, ops));
+        self.future.clear();
         self.refresh(cx);
     }
 
     /// Puts what is being chosen or written on the photo: the crop and the
     /// words. Whether anything was.
     fn settle(&mut self, cx: &mut Context<Self>) -> bool {
-        let mut settled = false;
+        let mut ops = self.ops.clone();
         if self.tool == Tool::Crop && self.crop != Area::WHOLE && !self.crop.is_speck() {
-            self.ops.push(Op::Crop(self.crop));
-            settled = true;
+            ops.push(Op::Crop(self.crop));
         }
         self.crop = Area::WHOLE;
         if let Some(writing) = self.writing.take() {
             let text = writing.input.read(cx).text().trim().to_owned();
             if !text.is_empty() {
-                self.ops.push(Op::Text {
+                ops.push(Op::Text {
                     at: writing.at,
                     text,
-                    color: INKS[self.ink],
+                    color: self.color,
                     size: self.weight.text(),
+                    pill: self.pill,
                 });
-                settled = true;
             }
         }
+        ops.extend(self.adjusting.pending());
+        self.adjusting = Adjusting::default();
+        let settled = ops != self.ops;
         if settled {
-            self.undone.clear();
-            self.refresh(cx);
+            self.commit(ops, cx);
         }
         settled
     }
 
-    pub(super) fn choose_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
-        self.settle(cx);
-        self.tool = tool;
-        if tool == Tool::Crop {
-            self.crop = Area::largest(self.ratio.value(), self.aspect);
-        }
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    pub(super) fn choose_ratio(&mut self, ratio: Ratio, cx: &mut Context<Self>) {
-        self.ratio = ratio;
-        self.crop = Area::largest(ratio.value(), self.aspect);
-        cx.notify();
-    }
-
-    pub(super) fn choose_ink(&mut self, ink: usize, cx: &mut Context<Self>) {
-        self.ink = ink.min(INKS.len() - 1);
-        cx.notify();
-    }
-
-    pub(super) fn choose_weight(&mut self, weight: Weight, cx: &mut Context<Self>) {
-        self.weight = weight;
-        cx.notify();
-    }
-
-    pub(super) fn turn(&mut self, cx: &mut Context<Self>) {
-        self.settle(cx);
-        self.push(Op::Rotate, cx);
-        self.after_reshape(cx);
-    }
-
-    pub(super) fn mirror(&mut self, cx: &mut Context<Self>) {
-        self.settle(cx);
-        self.push(Op::Flip, cx);
-        self.after_reshape(cx);
-    }
-
-    /// Starts the crop over once the photo changed shape under it.
-    fn after_reshape(&mut self, cx: &mut Context<Self>) {
-        if self.tool == Tool::Crop {
-            self.tool = Tool::Draw;
-        }
-        cx.notify();
-    }
-
-    pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.writing.take().is_some() || self.crop != Area::WHOLE {
-            self.crop = Area::WHOLE;
-            if self.tool == Tool::Crop {
-                self.tool = Tool::Draw;
-            }
-        } else if let Some(op) = self.ops.pop() {
-            self.undone.push(op);
-            self.refresh(cx);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
-        if let Some(op) = self.undone.pop() {
-            self.ops.push(op);
-            self.refresh(cx);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn can_undo(&self) -> bool {
-        !self.ops.is_empty() || self.writing.is_some() || self.crop != Area::WHOLE
-    }
-
-    pub(super) fn can_redo(&self) -> bool {
-        !self.undone.is_empty()
-    }
-
-    pub(super) fn cancel(cx: &mut Context<Self>) {
+    pub(crate) fn cancel(cx: &mut Context<Self>) {
         cx.emit(EditCancelled);
     }
 
@@ -397,21 +464,25 @@ impl ImageEditor {
 
     /// Applies the edit to the full photo, off the UI thread, and hands
     /// back the file it is written to.
-    pub(super) fn done(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn done(&mut self, cx: &mut Context<Self>) {
         if self.saving.is_some() {
             return;
         }
         self.settle(cx);
-        if self.ops.is_empty() {
+        // Nothing changed and the export is as it was: leave the photo
+        // as it is. A size, format or quality choice alone still writes
+        // the copy it asks for.
+        if self.ops.is_empty() && self.export == Export::default() {
             cx.emit(EditCancelled);
             return;
         }
         let source = self.source.clone();
         let ops = self.ops.clone();
         let fonts = self.fonts.clone();
+        let export = self.export;
         self.saving = Some(cx.spawn(async move |this, cx| {
             let written = cx
-                .background_spawn(async move { write_edited(&source, &ops, &fonts) })
+                .background_spawn(async move { write_edited(&source, &ops, &fonts, export) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.saving = None;
@@ -440,14 +511,24 @@ fn open(path: &Path) -> Result<RgbaImage, image::ImageError> {
     Ok(image.into_rgba8())
 }
 
-/// Applies `ops` to the full photo at `source` and writes it beside the
-/// other files waiting to be sent: a PNG stays a PNG, keeping its
-/// transparency; anything else becomes a JPEG.
-fn write_edited(source: &Path, ops: &[Op], fonts: &Fonts) -> Result<PathBuf, image::ImageError> {
+/// Applies `ops` to the full photo at `source` and writes it as
+/// `export` says, in the temp folder under a dated name: PNG keeps
+/// transparency, JPEG takes the quality chosen.
+fn write_edited(
+    source: &Path,
+    ops: &[Op],
+    fonts: &Fonts,
+    export: Export,
+) -> Result<PathBuf, image::ImageError> {
     let mut image = open(source)?;
-    if image.width().max(image.height()) > SENT_SIDE {
+    let cap = if export.max_side == 0 {
+        SENT_SIDE
+    } else {
+        export.max_side.min(SENT_SIDE)
+    };
+    if image.width().max(image.height()) > cap {
         let (width, height) = image.dimensions();
-        let scale = float(SENT_SIDE) / float(width.max(height));
+        let scale = float(cap) / float(width.max(height));
         image = imageops::resize(
             &image,
             whole(float(width) * scale).max(1),
@@ -456,14 +537,14 @@ fn write_edited(source: &Path, ops: &[Op], fonts: &Fonts) -> Result<PathBuf, ima
         );
     }
     let image = apply(image, ops, fonts);
-    let png = source
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis());
+    let png = export.png.unwrap_or_else(|| {
+        source
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+    });
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
     let path = std::env::temp_dir().join(format!(
-        "natizap-edited-{stamp}.{}",
+        "yayachats-edited-{stamp}.{}",
         if png { "png" } else { "jpg" }
     ));
     if png {
@@ -472,7 +553,7 @@ fn write_edited(source: &Path, ops: &[Op], fonts: &Fonts) -> Result<PathBuf, ima
         let file = std::io::BufWriter::new(std::fs::File::create(&path)?);
         DynamicImage::ImageRgba8(image)
             .to_rgb8()
-            .write_with_encoder(JpegEncoder::new_with_quality(file, 92))?;
+            .write_with_encoder(JpegEncoder::new_with_quality(file, export.quality))?;
     }
     Ok(path)
 }

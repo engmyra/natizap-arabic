@@ -8,27 +8,31 @@ use std::sync::Arc;
 use chrono::{Local, TimeZone as _};
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, FontWeight, Image, ImageFormat, ListAlignment, ListState, SharedString,
-    Window, div, list, px, rgb,
+    Context, Entity, FontWeight, Image, ImageFormat, ListAlignment, ListState, MouseButton,
+    SharedString, Window, div, list, px, rgb,
 };
 use natizap_ui::theme::{ActiveTheme as _, DISPLAY_FONT, Theme};
-use natizap_ui::{Button, ButtonSize, ButtonVariant, Icon, Tr as _, verified_seal};
+use natizap_ui::{Button, ButtonSize, ButtonVariant, Icon, PhotoEdit, Tr as _, verified_seal};
 
 use crate::book::ChannelBook;
 use crate::pane::followers;
 use crate::store::Post;
 
 /// The reactions offered on every post, as on the phone.
-const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+pub(crate) const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 /// The posts of the channel open in the `ChannelBook`.
 pub struct ChannelFeed {
     pub(crate) book: Entity<ChannelBook>,
-    /// The media menu open, by post and where it was clicked.
-    pub(crate) menu: Option<(u64, gpui::Point<gpui::Pixels>)>,
+    /// The post menu open, if any.
+    pub(crate) menu: Option<crate::menu::PostMenu>,
     list: ListState,
     /// Each post's picture, decoded once, by post.
-    pictures: HashMap<u64, Arc<Image>>,
+    pub(crate) pictures: HashMap<u64, Arc<Image>>,
+    /// The viewer over the channel's media, when open.
+    pub(crate) viewer: Option<crate::viewer::Viewer>,
+    /// A photo being edited over the window, from the viewer.
+    pub(crate) editing_photo: Option<Entity<PhotoEdit>>,
     /// The posts the list was last laid out for, oldest first.
     pub(crate) shown: Vec<Post>,
     /// Posts whose every reaction is shown, not just the first few.
@@ -48,6 +52,7 @@ impl ChannelFeed {
     pub fn new(book: Entity<ChannelBook>, cx: &mut Context<Self>) -> Self {
         cx.observe(&book, |feed, _, cx| {
             feed.follow(cx);
+            feed.settle_viewer(cx);
             cx.notify();
         })
         .detach();
@@ -56,6 +61,8 @@ impl ChannelFeed {
             menu: None,
             list: ListState::new(0, ListAlignment::Bottom, px(400.0)),
             pictures: HashMap::new(),
+            viewer: None,
+            editing_photo: None,
             shown: Vec::new(),
             expanded: HashSet::new(),
         };
@@ -119,6 +126,10 @@ impl ChannelFeed {
             .media
             .as_ref()
             .map(|_| crate::post_media::tile(&self.book, post, picture.clone(), theme, cx));
+        // A media post's card fills the feed column, as in a social
+        // feed, its picture full-width inside it and the caption and
+        // reactions below.
+        let picture = crate::post_media::picture_ratio(post).is_some();
         let time = Local
             .timestamp_opt(post.sent_at, 0)
             .single()
@@ -127,15 +138,29 @@ impl ChannelFeed {
         let card = div()
             .id(("post", server_id))
             .group("post")
-            .max_w(px(560.0))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |feed, event: &gpui::MouseDownEvent, _, cx| {
+                    feed.open_post_menu(server_id, event.position, cx);
+                }),
+            )
+            .relative()
             .w_full()
+            .max_w(px(640.0))
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
             .rounded_xl()
             .bg(rgb(theme.raised))
             .map(|card| theme.glass_low(card))
+            .map(|card| {
+                if picture {
+                    // The picture fills the card to a 4px rim; the
+                    // caption and reactions below pad themselves.
+                    card.p_1().gap_1()
+                } else {
+                    card.px_3().py_2().gap_1p5()
+                }
+            })
             .children(tile)
             .children(label.map(|label| {
                 div()
@@ -144,11 +169,21 @@ impl ChannelFeed {
                     .text_color(rgb(theme.muted))
                     .child(label)
             }))
-            .children(
-                post.text
-                    .clone()
-                    .map(|text| div().text_size(px(14.5)).line_height(px(21.0)).child(text)),
-            )
+            .children(post.text.clone().map(|text| {
+                div()
+                    .text_size(px(14.5))
+                    .line_height(px(21.0))
+                    .when(picture, |caption| caption.px_2().pt_1())
+                    .child(text)
+            }))
+            .when(!post.reactions.is_empty(), |card| {
+                card.child(div().when(picture, |row| row.px_2()).child(reactions(
+                    post,
+                    self.expanded.contains(&server_id),
+                    theme,
+                    cx,
+                )))
+            })
             .child(
                 div()
                     .flex()
@@ -156,23 +191,16 @@ impl ChannelFeed {
                     .gap_2()
                     .text_size(px(11.5))
                     .text_color(rgb(theme.muted))
+                    .when(picture, |row| row.px_2().pb_1())
                     .children(edited)
                     .child(div().flex_1())
                     .child(time),
             )
-            .when(!post.reactions.is_empty(), |card| {
-                card.child(reactions(
-                    post,
-                    self.expanded.contains(&server_id),
-                    theme,
-                    cx,
-                ))
-            })
             .child(quick_reactions(post, theme, cx));
         div()
             .w_full()
-            .px_6()
-            .py_1p5()
+            .px_4()
+            .py_1()
             .flex()
             .justify_center()
             .child(card)
@@ -304,7 +332,7 @@ fn reactions(
                         .enumerate()
                         .map(|(place, (emoji, _))| {
                             div()
-                                .size(px(22.0))
+                                .size(px(20.0))
                                 .flex_none()
                                 .flex()
                                 .items_center()
@@ -314,7 +342,7 @@ fn reactions(
                                 .border_1()
                                 .border_color(rgb(theme.line))
                                 .text_size(px(12.0))
-                                .when(place > 0, |disc| disc.ml(px(-7.0)))
+                                .when(place > 0, |disc| disc.ml(px(-6.0)))
                                 .child(emoji.clone())
                         }),
                 )
@@ -398,8 +426,10 @@ fn count(amount: u64) -> String {
     }
 }
 
-/// The row of reactions to choose from, shown while the pointer is over
-/// the post; the account's own is ringed.
+/// The reactions to choose from, floating over the post's top corner
+/// while the pointer is over it, clear of a picture's download disc;
+/// the account's own is ringed. Floating, it reserves no row of its
+/// own under every post.
 fn quick_reactions(
     post: &Post,
     theme: Theme,
@@ -408,8 +438,15 @@ fn quick_reactions(
     let server_id = post.server_id;
     let own = post.own_reaction.clone();
     div()
+        .absolute()
+        .top_2()
+        .right(px(44.0))
         .flex()
-        .gap_1()
+        .gap_0p5()
+        .p_0p5()
+        .rounded_full()
+        .bg(rgb(theme.panel))
+        .map(|pill| theme.glass(pill))
         .invisible()
         .group_hover("post", Styled::visible)
         .children(QUICK_REACTIONS.iter().map(|&emoji| {
@@ -435,7 +472,7 @@ fn quick_reactions(
 }
 
 impl Render for ChannelFeed {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let (fetching, reached_start) = {
             let book = self.book.read(cx);
@@ -470,9 +507,12 @@ impl Render for ChannelFeed {
             .bg(rgb(theme.pane))
             .text_color(rgb(theme.text))
             .children(header)
+            .children(self.media_bar(cx))
             .children(earlier)
             .child(div().flex_1().min_h_0().py_2().child(posts))
-            .children(self.media_menu(cx))
+            .children(self.post_menu(window, cx))
+            .children(self.viewer_view(window, cx))
+            .children(self.photo_editor_view(window, cx))
             .when(self.shown.is_empty() && fetching, |feed| {
                 feed.child(
                     div()

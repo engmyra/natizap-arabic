@@ -18,8 +18,8 @@ use crate::i18n::Tr as _;
 use crate::input_element::TextElement;
 use crate::input_keys::{
     Backspace, Copy, Cut, Delete, DeleteWordLeft, DeleteWordRight, Down, End, Home, KEY_CONTEXT,
-    Left, Newline, Paste, Right, SelectAll, SelectLeft, SelectRight, SelectWordLeft,
-    SelectWordRight, Submit, Up, WordLeft, WordRight,
+    Left, Newline, Paste, PastePlainText, Right, SelectAll, SelectLeft, SelectRight,
+    SelectWordLeft, SelectWordRight, Submit, Up, WordLeft, WordRight,
 };
 use crate::input_layout::TextLayout;
 use crate::text_boundary::{next_grapheme, next_word, previous_grapheme, previous_word};
@@ -342,6 +342,17 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(window, cx);
+    }
+
+    fn paste_plain(&mut self, _: &PastePlainText, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_plain_text(window, cx);
+    }
+
+    /// Pastes the clipboard as Ctrl+V does: copied files and pictures go
+    /// to the owner as [`FilesPasted`], text into the field. For a menu's
+    /// Paste entry.
+    pub fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
@@ -371,14 +382,102 @@ impl TextInput {
         if !pasted.paths.is_empty() || !pasted.images.is_empty() {
             cx.emit(pasted);
         } else if let Some(text) = text {
-            let text = text.replace("\r\n", "\n");
-            let text = if self.wraps {
-                text
-            } else {
-                text.replace('\n', " ")
-            };
-            self.replace_text_in_range(None, &text, window, cx);
+            self.insert_pasted(&text, window, cx);
         }
+    }
+
+    /// Pastes only the clipboard's text, as plain text: no picture or
+    /// files it also carries (a spreadsheet copy carries both), no
+    /// formatting, tabs and newlines kept. For a menu's Paste as plain
+    /// text entry and Ctrl+Shift+V.
+    pub fn paste_plain_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        // One trailing newline is the copy's own (a spreadsheet row ends
+        // with one), not text the user asked for.
+        let text = plain_text(&text);
+        let text = text.strip_suffix('\n').unwrap_or(&text);
+        self.insert_pasted(text, window, cx);
+    }
+
+    /// Pastes only the clipboard's pictures, to the owner as
+    /// [`FilesPasted`], whatever text it also carries. For a menu's
+    /// Paste image entry.
+    pub fn paste_image(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            return;
+        };
+        let images: Vec<gpui::Image> = item
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                ClipboardEntry::Image(image) => Some(image.clone()),
+                _ => None,
+            })
+            .collect();
+        if !images.is_empty() {
+            cx.emit(FilesPasted {
+                paths: Vec::new(),
+                images,
+            });
+        }
+    }
+
+    /// Whether the clipboard holds a picture, so a menu can grey out
+    /// Paste image when it does not.
+    #[must_use]
+    pub fn clipboard_has_image(cx: &App) -> bool {
+        cx.read_from_clipboard().is_some_and(|item| {
+            item.entries()
+                .iter()
+                .any(|entry| matches!(entry, ClipboardEntry::Image(_)))
+        })
+    }
+
+    /// Types pasted `text` at the cursor; a one-line field takes its
+    /// newlines as spaces.
+    fn insert_pasted(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text = if self.wraps {
+            text
+        } else {
+            text.replace('\n', " ")
+        };
+        self.replace_text_in_range(None, &text, window, cx);
+    }
+
+    /// The selected stretch of the text, as byte offsets.
+    #[must_use]
+    pub fn selection(&self) -> Range<usize> {
+        self.selected_range.clone()
+    }
+
+    /// Selects the bytes `range` of the text.
+    pub fn select(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(range.start, window, cx);
+        self.select_to(range.end, window, cx);
+    }
+
+    /// Copies the selection to the clipboard, if any. For a menu's Copy.
+    pub fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.selected_range.is_empty() {
+            let selected = self.content[self.selected_range.clone()].to_string();
+            cx.write_to_clipboard(ClipboardItem::new_string(selected));
+        }
+    }
+
+    /// Cuts the selection to the clipboard, if any. For a menu's Cut.
+    pub fn cut_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selected_range.is_empty() {
+            self.copy_selection(cx);
+            self.replace_text_in_range(None, "", window, cx);
+        }
+    }
+
+    /// Selects the whole text. For a menu's Select all.
+    pub fn select_all_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all(&SelectAll, window, cx);
     }
 
     /// With nothing selected here, the shortcut goes on to what holds the
@@ -591,6 +690,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::paste_plain))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
@@ -603,4 +703,14 @@ impl Render for TextInput {
             .on_scroll(cx.listener(Self::on_scroll))
             .child(TextElement::new(cx.entity()))
     }
+}
+
+/// `text` with only what plain text keeps: tabs and newlines, no other
+/// control characters a formatted copy may carry.
+fn plain_text(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|ch| *ch == '\t' || *ch == '\n' || !ch.is_control())
+        .collect()
 }

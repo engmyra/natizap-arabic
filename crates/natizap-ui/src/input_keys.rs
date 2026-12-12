@@ -26,6 +26,7 @@ actions!(
         Home,
         End,
         Paste,
+        PastePlainText,
         Cut,
         Copy,
         Submit,
@@ -59,7 +60,7 @@ pub fn bind_text_input_keys(cx: &mut App) {
         (format!("{word}-shift-left"), Box::new(SelectWordLeft)),
         (format!("{word}-shift-right"), Box::new(SelectWordRight)),
     ];
-    let bindings: [(&str, Box<dyn Action>); 16] = [
+    let bindings: [(&str, Box<dyn Action>); 17] = [
         ("backspace", Box::new(Backspace)),
         ("delete", Box::new(Delete)),
         ("left", Box::new(Left)),
@@ -71,6 +72,7 @@ pub fn bind_text_input_keys(cx: &mut App) {
         // `secondary` is Cmd on macOS and Ctrl elsewhere.
         ("secondary-a", Box::new(SelectAll)),
         ("secondary-v", Box::new(Paste)),
+        ("secondary-shift-v", Box::new(PastePlainText)),
         ("secondary-c", Box::new(Copy)),
         ("secondary-x", Box::new(Cut)),
         ("home", Box::new(Home)),

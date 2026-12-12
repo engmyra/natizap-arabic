@@ -185,8 +185,8 @@ jobs:
           install -Dm755 target/release/natizap "$appdir/usr/bin/natizap"
           install -Dm755 packaging/linux/AppRun "$appdir/AppRun"
           install -Dm644 packaging/linux/natizap.desktop "$appdir/natizap.desktop"
-          install -Dm644 brand/natizap-icon.png "$appdir/natizap.png"
-          install -Dm644 brand/natizap-icon.png \
+          install -Dm644 brand/yayachats-icon-512.png "$appdir/natizap.png"
+          install -Dm644 brand/yayachats-icon-512.png \
             "$appdir/usr/share/icons/hicolor/512x512/apps/natizap.png"
           # Without --runtime-file, appimagetool downloads the runtime itself.
           appimagetool --appimage-extract-and-run \
@@ -199,7 +199,7 @@ jobs:
           install -Dm755 target/release/natizap "$archive/natizap"
           echo archive > "$archive/install-kind"
           install -Dm644 packaging/linux/natizap.desktop "$archive/natizap.desktop"
-          install -Dm644 brand/natizap-icon.png "$archive/natizap.png"
+          install -Dm644 brand/yayachats-icon-512.png "$archive/natizap.png"
           install -Dm644 LICENSE "$archive/LICENSE"
           tar -C "$RUNNER_TEMP" -czf "dist/natizap-$version-$ARCH-linux.tar.gz" "natizap-$version"
 
@@ -324,10 +324,15 @@ jobs:
           $version = "${{ steps.version.outputs.version }}"
           New-Item -ItemType Directory -Force dist | Out-Null
           python -m pip install --quiet --only-binary :all: pillow==13.0.0
-          python -c "from PIL import Image; Image.open('brand/natizap-icon.png').save('packaging/windows/natizap.ico', sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])"
+          python -c "from PIL import Image; Image.open('brand/yayachats-icon.png').save('packaging/windows/yayachats.ico', sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])"
           & "C:\Program Files (x86)\Inno Setup 6\iscc.exe" "/DVersion=$version" "/DArch=${{ matrix.arch }}" packaging\windows\natizap.iss
-          Compress-Archive -Path target\release\natizap.exe, LICENSE `
-            -DestinationPath "dist\natizap-$version-${{ matrix.arch }}-windows.zip"
+          # The zip carries the executable under its installed name, as
+          # the installer lays it down; Cargo builds it as natizap.exe.
+          $stage = "$env:RUNNER_TEMP\yayachats-zip"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item target\release\natizap.exe "$stage\YAYAChats.exe"
+          Compress-Archive -Path "$stage\YAYAChats.exe", LICENSE `
+            -DestinationPath "dist\YAYAChats-$version-${{ matrix.arch }}-windows.zip"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -400,11 +405,11 @@ jobs:
           iconset="$RUNNER_TEMP/natizap.iconset"
           mkdir -p "$iconset"
           for side in 16 32 128 256 512; do
-            sips -z "$side" "$side" brand/natizap-icon.png --out "$iconset/icon_${side}x${side}.png" > /dev/null
+            sips -z "$side" "$side" brand/yayachats-icon-512.png --out "$iconset/icon_${side}x${side}.png" > /dev/null
           done
           for side in 16 32 128 256; do
             double=$((side * 2))
-            sips -z "$double" "$double" brand/natizap-icon.png --out "$iconset/icon_${side}x${side}@2x.png" > /dev/null
+            sips -z "$double" "$double" brand/yayachats-icon-512.png --out "$iconset/icon_${side}x${side}@2x.png" > /dev/null
           done
           iconutil -c icns "$iconset" -o "$app/Contents/Resources/natizap.icns"
           # Ad hoc, without a Developer ID: Apple Silicon runs nothing
@@ -418,7 +423,7 @@ jobs:
           # ("No space left on device" with the disk nearly empty): it gets
           # the folder's size and room to spare instead.
           megabytes=$(( $(du -sm "$stage" | cut -f1) * 2 + 20 ))
-          hdiutil create -volname natizap -srcfolder "$stage" -size "${megabytes}m" -ov -format UDZO "$dmg"
+          hdiutil create -volname YAYAChats -srcfolder "$stage" -size "${megabytes}m" -ov -format UDZO "$dmg"
           # A package that lost the binary is a few kilobytes.
           if [ "$(stat -f %z "$dmg")" -lt 1000000 ]; then
             echo "$dmg is too small to hold natizap" >&2

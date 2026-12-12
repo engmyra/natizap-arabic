@@ -557,6 +557,7 @@ fn open_author(
         seen_as: author.id.clone(),
         title: author.name.trim_start_matches("~ ").to_owned().into(),
         verified: false,
+        notes: false,
     };
     let view = view.clone();
     move |_, _, cx| {

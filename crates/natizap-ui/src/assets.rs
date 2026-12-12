@@ -97,6 +97,8 @@ icons! {
     CallMissed => "call-missed.svg",
     /// A conversation.
     Chats => "chats.svg",
+    /// Starts a new chat.
+    Compose => "compose.svg",
     /// Clear a chat's messages, keeping the chat.
     Clear => "clear.svg",
     /// Close the window.
@@ -125,6 +127,28 @@ icons! {
     Rotate => "rotate.svg",
     /// Writes on a photo.
     Text => "text.svg",
+    /// Points at part of a photo with an arrow or a shape.
+    Arrow => "arrow.svg",
+    /// Draws a rectangle or circle on a photo.
+    Rectangle => "rectangle.svg",
+    /// Highlights part of a photo.
+    Highlight => "highlight.svg",
+    /// Takes drawn marks off a photo.
+    Eraser => "eraser.svg",
+    /// Picks a color from a photo.
+    Eyedropper => "eyedropper.svg",
+    /// Adjusts a photo's brightness and the like.
+    Sliders => "sliders.svg",
+    /// Filters a photo, as grayscale or sepia.
+    Filter => "filter.svg",
+    /// Frames a photo with a border.
+    Frame => "frame.svg",
+    /// Mirrors a photo top to bottom.
+    FlipV => "flip-v.svg",
+    /// Hides part of a photo behind big squares, brushed on.
+    Mosaic => "mosaic.svg",
+    /// Writes a watermark in a photo's corner.
+    Watermark => "watermark.svg",
     /// Takes back the last change.
     Undo => "undo.svg",
     /// A shared or live location.
@@ -141,8 +165,6 @@ icons! {
     Leave => "leave.svg",
     /// End-to-end encryption.
     Lock => "lock.svg",
-    /// natizap's mark: an "n" that is also a speech bubble.
-    Logo => "logo.svg",
     /// Fills the whole screen.
     FullScreen => "fullscreen.svg",
     /// Leaves the whole screen.
@@ -199,12 +221,16 @@ icons! {
     Restore => "restore.svg",
     /// Search.
     Search => "search.svg",
+    /// Shows or hides the chat list beside the conversation.
+    Sidebar => "sidebar.svg",
     /// Send a message.
     Send => "send.svg",
     /// Settings.
     Settings => "settings.svg",
     /// A sticker.
     Sticker => "sticker.svg",
+    /// A tag kept on a contact, with their notes.
+    Tag => "tag.svg",
     /// A starred message.
     /// Status updates, the place that shows them.
     Status => "status.svg",

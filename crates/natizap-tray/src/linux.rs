@@ -29,7 +29,7 @@ impl ksni::Tray for Item {
     }
 
     fn title(&self) -> String {
-        "natizap".into()
+        "YAYAChats".into()
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {

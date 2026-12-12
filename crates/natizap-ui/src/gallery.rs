@@ -138,6 +138,8 @@ impl Render for Gallery {
                             .action(Icon::Download, "Always", |_, _| {})
                             .action(Icon::Download, "Never", |_, _| {}),
                         false,
+                        // The gallery shows the flyout standing open.
+                        |_, _| {},
                     ),
                 theme,
             ))

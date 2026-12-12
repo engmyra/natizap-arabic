@@ -61,7 +61,9 @@ impl ConversationView {
         self.log.update(cx, |log, cx| log.download(fetch, cx));
     }
 
-    /// Downloads every picture and video of `bubble`'s album.
+    /// Downloads every picture and video of `bubble`'s album from
+    /// WhatsApp into the download folder, as Download all says.
+    /// What is already here is kept where it is.
     pub(crate) fn download_album(&mut self, bubble: &Bubble, cx: &mut Context<Self>) {
         let medias: Vec<MediaView> = bubble.media.iter().chain(&bubble.album).cloned().collect();
         self.log.update(cx, |log, cx| {
@@ -71,15 +73,17 @@ impl ConversationView {
         });
     }
 
-    /// Asks for a folder, then saves every picture and video of
-    /// `bubble`'s album into it, downloading what is not here yet.
-    pub(crate) fn save_album(&mut self, bubble: &Bubble, cx: &mut Context<Self>) {
+    /// Asks for a folder, then copies every already-downloaded
+    /// picture and video of `bubble`'s album into it, as Save all
+    /// to… says. What is not downloaded yet is left out, never
+    /// fetched: Download all fetches it into the download folder.
+    pub(crate) fn save_downloaded_album(&mut self, bubble: &Bubble, cx: &mut Context<Self>) {
         let medias: Vec<MediaView> = bubble.media.iter().chain(&bubble.album).cloned().collect();
         let picking = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(cx.tr("Save all here").into()),
+            prompt: Some(cx.tr("Save copies here").into()),
         });
         cx.spawn(async move |this, cx| {
             let into = match picking.await {
@@ -100,7 +104,7 @@ impl ConversationView {
                             copy += 1;
                             name = format!("{copy}-{}", media.fetch.save_name());
                         }
-                        log.save_as(media.fetch, media.file.as_deref(), into.join(name), cx);
+                        log.copy_saved(&media.fetch, media.file.as_deref(), into.join(name), cx);
                     }
                 });
             });

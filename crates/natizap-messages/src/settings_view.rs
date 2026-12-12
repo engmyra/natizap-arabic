@@ -276,15 +276,15 @@ impl ChatSettings {
         .detach();
     }
 
-    /// Where downloads go, a folder for the account's number and in
-    /// it one per chat, and the way to choose
-    /// that folder or stop.
+    /// Where downloads go, a folder for the account's number, in it
+    /// one per chat and in that one per message date, and the way
+    /// to choose that folder or stop.
     fn download_folder(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
         let folder = self.log.read(cx).download_folder().map(Path::to_owned);
         let detail: SharedString = match &folder {
             Some(folder) => folder.display().to_string().into(),
             None => cx
-                .tr("Every file downloaded from now on, in a folder for your number, then one for each chat")
+                .tr("Every file downloaded from now on, in a folder for your number, then one for each chat, then one for the message's date")
                 .into(),
         };
         let stop = folder.is_some().then(|| {

@@ -17,14 +17,13 @@ use natizap_ui::i18n::month_name;
 use natizap_ui::motion::{fade_in, slide_in};
 use natizap_ui::theme::ActiveTheme as _;
 use natizap_ui::{Button, ButtonSize, ButtonVariant, Icon, Menu, fill};
-use natizap_ui::{PictureSize, pictures};
+use natizap_ui::{PictureSize, Zoom, pictures};
 
 use super::ConversationView;
 use crate::carousel::{Carousel, Moved, Toward};
 use crate::items::MediaView;
 use crate::library::Library;
 use crate::thumbs;
-use crate::zoom::Zoom;
 
 mod strip;
 mod zoom;
@@ -337,6 +336,25 @@ impl ConversationView {
                     ),
                 )
             })
+            .when(photo, |bar| {
+                let media = media.clone();
+                bar.child(
+                    bar_button("carousel-edit", Icon::Edit, cx.tr("Edit")).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.edit_photo(&media, false, window, cx);
+                        },
+                    )),
+                )
+            })
+            .when(photo, |bar| {
+                let media = media.clone();
+                bar.child(
+                    bar_button("carousel-edit-resend", Icon::Send, cx.tr("Edit and resend"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.edit_photo(&media, true, window, cx);
+                        })),
+                )
+            })
             .when(keepable, |bar| {
                 let media = media.clone();
                 bar.child(
@@ -360,8 +378,12 @@ impl ConversationView {
             .when(keepable, |bar| {
                 let media = media.clone();
                 bar.child(
-                    bar_button("carousel-save", Icon::Download, cx.tr("Save as…"))
-                        .on_click(cx.listener(move |_, _, _, cx| Self::save_media_as(&media, cx))),
+                    bar_button(
+                        "carousel-save",
+                        Icon::Archive,
+                        cx.tr("Save as… to a folder you pick"),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| Self::save_media_as(&media, cx))),
                 )
             })
             .children(going_to.map(|(id, sent_at, chats)| {
@@ -536,11 +558,25 @@ impl ConversationView {
         let view = cx.weak_entity();
         let mut menu = Menu::new();
         if media.fetch.kind == ContentKind::Photo {
-            let (view, media) = (view.clone(), media.clone());
+            let (copying, copying_media) = (view.clone(), media.clone());
             menu = menu.action(Icon::Copy, cx.tr("Copy image"), move |_, cx| {
-                let _ = view.update(cx, |this, cx| {
+                let _ = copying.update(cx, |this, cx| {
                     close_menu(this);
-                    this.copy_media_image(&media, cx);
+                    this.copy_media_image(&copying_media, cx);
+                });
+            });
+            let (editing, editing_media) = (view.clone(), media.clone());
+            menu = menu.action(Icon::Edit, cx.tr("Edit"), move |window, cx| {
+                let _ = editing.update(cx, |this, cx| {
+                    close_menu(this);
+                    this.edit_photo(&editing_media, false, window, cx);
+                });
+            });
+            let (resending, resending_media) = (view.clone(), media.clone());
+            menu = menu.action(Icon::Send, cx.tr("Edit and resend"), move |window, cx| {
+                let _ = resending.update(cx, |this, cx| {
+                    close_menu(this);
+                    this.edit_photo(&resending_media, true, window, cx);
                 });
             });
         }
@@ -560,12 +596,16 @@ impl ConversationView {
         });
         let saving = view.clone();
         let menu = menu
-            .action(Icon::Download, cx.tr("Save as…"), move |_, cx| {
-                let _ = saving.update(cx, |this, cx| {
-                    close_menu(this);
-                    Self::save_media_as(&media, cx);
-                });
-            })
+            .action(
+                Icon::Archive,
+                cx.tr("Save as… to a folder you pick"),
+                move |_, cx| {
+                    let _ = saving.update(cx, |this, cx| {
+                        close_menu(this);
+                        Self::save_media_as(&media, cx);
+                    });
+                },
+            )
             .on_dismiss(move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
                     close_menu(this);

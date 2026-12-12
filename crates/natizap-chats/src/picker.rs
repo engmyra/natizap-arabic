@@ -283,6 +283,7 @@ impl Render for ChatPicker {
             .occlude()
             .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
                     cx.emit(PickerDismissed);
                 }
             }))

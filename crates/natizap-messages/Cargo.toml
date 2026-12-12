@@ -25,7 +25,6 @@ natizap-speech.workspace = true
 natizap-translate.workspace = true
 natizap-spelling.workspace = true
 natizap-ui.workspace = true
-resvg.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true
 thiserror.workspace = true

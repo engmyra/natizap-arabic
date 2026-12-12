@@ -9,11 +9,11 @@ mod view;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Context, Entity, SharedString};
+use gpui::{AppContext as _, ClipboardItem, Context, Entity, SharedString};
 use natizap_protocol::{ChatId, MemberChange, Role};
 use natizap_ui::{TextInput, Tr as _, fill};
 
-use crate::members::listed;
+use crate::members::{Listed, listed};
 use crate::panel::ProfilePanel;
 
 /// Which inactive members show: none in this many days, or none ever
@@ -22,6 +22,36 @@ use crate::panel::ProfilePanel;
 pub(crate) enum Inactive {
     Days(u32),
     Never,
+}
+
+/// Which members an export or a copy of the numbers takes: all of
+/// them, only those saved in the address book, or only the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Export {
+    All,
+    Saved,
+    Unsaved,
+}
+
+impl Export {
+    /// Whether `member` is taken. This account counts as saved: it
+    /// is never one of the unsaved numbers being collected.
+    fn takes(self, member: &Listed) -> bool {
+        match self {
+            Self::All => true,
+            Self::Saved => member.saved || member.own,
+            Self::Unsaved => !member.saved && !member.own,
+        }
+    }
+
+    /// What the file is called, after the group's name.
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::All => "members",
+            Self::Saved => "members-saved",
+            Self::Unsaved => "members-unsaved",
+        }
+    }
 }
 
 /// Pasted numbers as read: who to add, what could not be read, and
@@ -66,38 +96,53 @@ impl ProfilePanel {
         cx.notify();
     }
 
-    /// Writes the member list as CSV where the user picks, starting in
-    /// the downloads folder as saving an attachment does. WhatsApp
-    /// does not say when someone joined, so that column stays blank.
-    pub(crate) fn export_members(&mut self, cx: &mut Context<Self>) {
-        let Some(group) = self.group.clone() else {
-            return;
+    /// The members `which` takes, as listed.
+    fn members_for(&self, which: Export, cx: &Context<Self>) -> Vec<Listed> {
+        let Some(group) = &self.group else {
+            return Vec::new();
         };
-        let members = listed(&group.members, &self.names, |address| {
+        listed(&group.members, &self.names, |address| {
             self.protocol.read(cx).is_own(address)
-        });
-        let mut text = String::from("name,number,admin,joined\n");
+        })
+        .into_iter()
+        .filter(|member| which.takes(member))
+        .collect()
+    }
+
+    /// Writes the member list as CSV where the user picks, starting in
+    /// the downloads folder as saving an attachment does: name,
+    /// number (`+` and digits with country code, blank only when the
+    /// group shares no number for them), admin, saved contact, and
+    /// joined — WhatsApp does not say when someone joined, so that
+    /// column stays blank.
+    pub(crate) fn export_members(&mut self, which: Export, cx: &mut Context<Self>) {
+        if self.group.is_none() {
+            return;
+        }
+        let members = self.members_for(which, cx);
+        let mut text = String::from("name,number,admin,saved_contact,joined\n");
         for member in &members {
             let name = if member.own {
                 self.title.to_string()
             } else {
                 member.name.trim_start_matches("~ ").to_owned()
             };
-            let number = member
-                .phone
-                .clone()
-                .or_else(|| member.address.phone_number())
-                .unwrap_or_default();
             let admin = if member.role == Role::Member {
                 "no"
             } else {
                 "yes"
             };
+            let saved = if member.saved || member.own {
+                "yes"
+            } else {
+                "no"
+            };
             text.push_str(&format!(
-                "{},{},{},\n",
+                "{},{},{},{},\n",
                 csv_field(&name),
-                csv_field(&number),
-                admin
+                csv_field(member.number.as_deref().unwrap_or_default()),
+                admin,
+                saved
             ));
         }
         let Some(dir) = dirs::download_dir().or_else(dirs::home_dir) else {
@@ -105,7 +150,7 @@ impl ProfilePanel {
             cx.notify();
             return;
         };
-        let file = format!("{}-members.csv", file_name(&self.title));
+        let file = format!("{}-{}.csv", file_name(&self.title), which.suffix());
         let picking = cx.prompt_for_new_path(&dir, Some(&file));
         cx.spawn(async move |this, cx| {
             let dest = match picking.await {
@@ -131,6 +176,43 @@ impl ProfilePanel {
             });
         })
         .detach();
+    }
+
+    /// Copies the numbers `which` takes, one per line as `+` and
+    /// digits with country code, ready to paste elsewhere. Members
+    /// the group shares no number for are left out and counted in
+    /// the note when there are any.
+    pub(crate) fn copy_numbers(&mut self, which: Export, cx: &mut Context<Self>) {
+        let members = self.members_for(which, cx);
+        let numbers: Vec<&str> = members
+            .iter()
+            .filter_map(|member| member.number.as_deref())
+            .collect();
+        if numbers.is_empty() {
+            self.tools.note = Some(cx.tr("No numbers to copy").into());
+            cx.notify();
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(numbers.join("\n")));
+        let missing = members.len() - numbers.len();
+        self.tools.note = Some(
+            if missing == 0 {
+                fill(
+                    cx.tr("{count} numbers copied"),
+                    &[("count", &numbers.len().to_string())],
+                )
+            } else {
+                fill(
+                    cx.tr("{count} numbers copied; {missing} members share no number"),
+                    &[
+                        ("count", &numbers.len().to_string()),
+                        ("missing", &missing.to_string()),
+                    ],
+                )
+            }
+            .into(),
+        );
+        cx.notify();
     }
 
     /// Reads the pasted numbers and asks before adding anyone.

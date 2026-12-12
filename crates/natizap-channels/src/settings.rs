@@ -71,7 +71,7 @@ impl Render for ChannelSettings {
                     .line_height(px(18.0))
                     .text_color(rgb(theme.muted))
                     .child(cx.tr(
-                        "Off, channel photos, videos and documents download only when you press Download. A channel can be set to Always or Never from its media's right-click menu.",
+                        "Off, channel photos, videos and documents download only when you press Download. A channel can be set to Always or Never from its name's right-click menu in the channels list.",
                     )),
             )
     }

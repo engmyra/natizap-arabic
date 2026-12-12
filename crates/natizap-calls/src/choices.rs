@@ -30,6 +30,10 @@ pub(crate) struct Choices {
     pub(crate) docked_height: Option<f32>,
     /// How wide the user made the floating call, if they resized it.
     pub(crate) floating_width: Option<f32>,
+    /// Where the user left the call's small floating window, as screen
+    /// coordinates, which a screen left of or above the main one makes
+    /// negative.
+    pub(crate) mini_place: Option<(f32, f32)>,
 }
 
 impl Choices {
@@ -81,6 +85,7 @@ impl Choices {
                 "ring_card" => choices.ring_card = fractions(value),
                 "docked_height" => choices.docked_height = length(value),
                 "floating_width" => choices.floating_width = length(value),
+                "mini_call" => choices.mini_place = place(value),
                 _ => {
                     if let (Some(person), Ok(percent)) =
                         (key.strip_prefix(LOUDNESS), value.parse::<u16>())
@@ -119,6 +124,9 @@ impl Choices {
                 let _ = writeln!(text, "{key}={length}");
             }
         }
+        if let Some((x, y)) = self.mini_place {
+            let _ = writeln!(text, "mini_call={x},{y}");
+        }
         for (person, loudness) in &self.loudness {
             if *loudness != Loudness::SENT {
                 let _ = writeln!(text, "{LOUDNESS}{person}={}", loudness.percent());
@@ -134,6 +142,18 @@ fn length(value: &str) -> Option<f32> {
         .parse::<f32>()
         .ok()
         .filter(|length| length.is_finite() && *length > 0.0)
+}
+
+/// A place on the screen, `x,y`, either of them possibly negative.
+fn place(value: &str) -> Option<(f32, f32)> {
+    let (x, y) = value.split_once(',')?;
+    let coordinate = |text: &str| {
+        text.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|coordinate| coordinate.is_finite())
+    };
+    Some((coordinate(x)?, coordinate(y)?))
 }
 
 /// Two fractions, `across,down`, each from 0 to 1.
@@ -173,6 +193,7 @@ mod tests {
             ring_card: Some((0.25, 1.0)),
             docked_height: Some(240.0),
             floating_width: Some(416.0),
+            mini_place: Some((-120.0, 48.0)),
         };
         assert_eq!(Choices::parse(&choices.format()), choices);
     }

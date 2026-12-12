@@ -79,10 +79,11 @@ pub(crate) fn none_shown(filter: Filter, theme: Theme, cx: &App) -> Div {
         }))
 }
 
-/// The rounded search field.
+/// The rounded search field, taking the room its row leaves it.
 pub(crate) fn search_field(input: &Entity<TextInput>, theme: Theme) -> Div {
     div()
-        .mx_3()
+        .flex_1()
+        .min_w_0()
         .px_3()
         .h(px(36.0))
         .flex()

@@ -270,8 +270,22 @@ fn thread(
     };
     let rows = items(&messages, &addons, &chat.title, members).into();
     let resend = resend(&messages);
-    let fetch = fetch_on_sight(&messages);
-    let posters = posters_on_sight(&messages);
+    // What the user deleted on the storage page stays deleted: it
+    // is not fetched (nor its still downloaded) on sight again,
+    // however the automatic-download rules stand. A press in the
+    // chat still fetches it.
+    let forgotten = store.forgotten_ids(&messages).unwrap_or_else(|error| {
+        tracing::error!(%error, "could not read the forgotten attachments");
+        HashSet::new()
+    });
+    let fetch: Vec<_> = fetch_on_sight(&messages)
+        .into_iter()
+        .filter(|fetch| !forgotten.contains(&fetch.message_id))
+        .collect();
+    let posters: Vec<_> = posters_on_sight(&messages)
+        .into_iter()
+        .filter(|job| !forgotten.contains(&job.fetch.message_id))
+        .collect();
     let pinned = store
         .pinned(&chat.addresses, Local::now().timestamp())
         .unwrap_or_else(|error| {

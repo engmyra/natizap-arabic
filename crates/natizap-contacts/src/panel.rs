@@ -235,6 +235,7 @@ impl Render for ProfilePanel {
                             .child(self.picture(cx))
                             .child(self.identity(theme, cx))
                             .children(self.message_button(cx))
+                            .children(self.crm.at_top.then(|| self.crm_section(cx)).flatten())
                             .child(div().w_full().py_4().child(separator(theme)))
                             // Without details, a separator under them would
                             // leave an empty band between two lines.
@@ -245,7 +246,7 @@ impl Render for ProfilePanel {
                                     .child(div().w_full().pt_4().pb_2().child(separator(theme)))
                             }))
                             .child(self.sections(cx))
-                            .children(self.crm_section(cx))
+                            .children((!self.crm.at_top).then(|| self.crm_section(cx)).flatten())
                             .children(self.group_admin(cx))
                             .children(self.group.clone().map(|group| self.members(&group, cx)))
                             .children(self.group_tools(cx)),

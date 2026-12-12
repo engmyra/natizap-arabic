@@ -109,8 +109,11 @@ fn main() -> anyhow::Result<()> {
     });
     app.run(move |cx: &mut App| {
         gpui_tokio::init(cx);
-        // Names natizap in the system's notifications.
-        cx.set_app_identity("YAYAChats", "natizap");
+        // The identifier first, the display name second: the Windows
+        // AppUserModelID stays "natizap", matching the installer's
+        // shortcuts so taskbar pinning and grouping survive, while
+        // notifications and the system name it YAYAChats.
+        cx.set_app_identity("natizap", "YAYAChats");
         bind_text_input_keys(cx);
         cx.set_restart_path(executable.clone());
         cx.on_action(|_: &Restart, cx| cx.restart());

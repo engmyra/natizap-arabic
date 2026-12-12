@@ -7,6 +7,8 @@ pub const PT_BR: Catalog = &[
     // The list.
     ("Chats", "Conversas"),
     ("Search", "Pesquisar"),
+    ("Hide chat list", "Ocultar lista de conversas"),
+    ("Show chat list", "Mostrar lista de conversas"),
     ("Mark all as read", "Marcar todas como lidas"),
     ("Back", "Voltar"),
     ("Archived", "Arquivadas"),

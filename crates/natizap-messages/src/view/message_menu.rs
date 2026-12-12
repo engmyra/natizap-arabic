@@ -1,5 +1,7 @@
 //! What a right click on a message offers, and the question deleting asks.
 
+use std::path::Path;
+
 use gpui::prelude::*;
 use gpui::{
     App, ClipboardItem, Context, Pixels, Point, SharedString, WeakEntity, div, px, rgb, svg,
@@ -7,7 +9,7 @@ use gpui::{
 use natizap_protocol::{ContentKind, PinFor};
 use natizap_ui::Tr as _;
 use natizap_ui::theme::ActiveTheme as _;
-use natizap_ui::{AlertDialog, ButtonVariant, Icon, Menu};
+use natizap_ui::{AlertDialog, ButtonVariant, Icon, Menu, fill};
 
 use super::ConversationView;
 use super::header::PINNED_HEIGHT;
@@ -417,30 +419,76 @@ fn with_saving(
         return menu;
     };
     if media.fetch.kind == ContentKind::Photo {
-        let (view, media) = (view.clone(), media.clone());
+        let (copying, copying_media) = (view.clone(), media.clone());
         menu = menu.action(Icon::Copy, cx.tr("Copy image"), move |_, cx| {
-            let _ = view.update(cx, |view, cx| {
+            let _ = copying.update(cx, |view, cx| {
                 view.close_message_popup(cx);
-                view.copy_media_image(&media, cx);
+                view.copy_media_image(&copying_media, cx);
+            });
+        });
+        let (editing, editing_media) = (view.clone(), media.clone());
+        menu = menu.action(Icon::Edit, cx.tr("Edit"), move |window, cx| {
+            let _ = editing.update(cx, |view, cx| {
+                view.close_message_popup(cx);
+                view.edit_photo(&editing_media, false, window, cx);
+            });
+        });
+        let (resending, resending_media) = (view.clone(), media.clone());
+        menu = menu.action(Icon::Send, cx.tr("Edit and resend"), move |window, cx| {
+            let _ = resending.update(cx, |view, cx| {
+                view.close_message_popup(cx);
+                view.edit_photo(&resending_media, true, window, cx);
             });
         });
     }
-    let album = !bubble.album.is_empty();
-    if album {
-        let (downloading, album_bubble) = (view.clone(), bubble.clone());
-        menu = menu.action(Icon::Download, cx.tr("Download all"), move |_, cx| {
-            let _ = downloading.update(cx, |view, cx| {
-                view.close_message_popup(cx);
-                view.download_album(&album_bubble, cx);
+    if !bubble.album.is_empty() {
+        // Download all fetches what is missing into the download
+        // folder; Save all to… copies what is already downloaded
+        // into a folder the user picks. Each is offered only when
+        // it has something to do.
+        let here =
+            |media: &crate::items::MediaView| media.file.as_deref().is_some_and(Path::exists);
+        let downloaded = bubble
+            .media
+            .iter()
+            .chain(&bubble.album)
+            .filter(|media| here(media))
+            .count();
+        let remaining = bubble
+            .media
+            .iter()
+            .chain(&bubble.album)
+            .filter(|media| !here(media))
+            .count();
+        if remaining > 0 {
+            let (downloading, album_bubble) = (view.clone(), bubble.clone());
+            menu = menu.action(
+                Icon::Download,
+                fill(
+                    cx.tr("Download all ({count} remaining) to download folder"),
+                    &[("count", &remaining.to_string())],
+                ),
+                move |_, cx| {
+                    let _ = downloading.update(cx, |view, cx| {
+                        view.close_message_popup(cx);
+                        view.download_album(&album_bubble, cx);
+                    });
+                },
+            );
+        }
+        if downloaded > 0 {
+            let (saving, album_bubble) = (view.clone(), bubble.clone());
+            let label = fill(
+                cx.tr("Save all ({count} downloaded) to…"),
+                &[("count", &downloaded.to_string())],
+            );
+            menu = menu.action(Icon::Archive, label, move |_, cx| {
+                let _ = saving.update(cx, |view, cx| {
+                    view.close_message_popup(cx);
+                    view.save_downloaded_album(&album_bubble, cx);
+                });
             });
-        });
-        let (saving, album_bubble) = (view.clone(), bubble.clone());
-        menu = menu.action(Icon::Download, cx.tr("Save all…"), move |_, cx| {
-            let _ = saving.update(cx, |view, cx| {
-                view.close_message_popup(cx);
-                view.save_album(&album_bubble, cx);
-            });
-        });
+        }
     }
     let (showing, shown) = (view.clone(), media.clone());
     menu = menu.action(Icon::Archive, cx.tr("Show in folder"), move |_, cx| {

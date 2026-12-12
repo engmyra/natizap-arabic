@@ -1,6 +1,7 @@
 //! Where downloads live: in a folder the user chose, one folder per
-//! account (named by its phone number) and in it one per chat, so
-//! their files can be found by who sent them and outlive
+//! account (named by its phone number), in it one per chat and in
+//! that one per message date (`YYYY-MM-DD`, local), so their files
+//! can be found by who sent them and when and outlive
 //! natizap's own data; or, with none chosen, in natizap's media folder.
 //! The chosen folder is the primary place, not a copy: the app reads,
 //! plays and opens the file from there. What is already in natizap's
@@ -8,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::{Local, TimeZone as _};
 use gpui::Context;
 use natizap_protocol::{ChatId, ContentKind};
 
@@ -42,28 +44,48 @@ impl MessageLog {
         free_name(&folder, &fetch.save_name())
     }
 
-    /// `fetch`'s file in the chosen folder, once it downloaded there.
-    /// A document's own name can belong to another document, so only
-    /// names carrying their message (photos, videos, voice notes) are
-    /// trusted here; a document is found by the path recorded when it
-    /// downloaded.
+    /// `fetch`'s file in the chosen folder, once it downloaded there:
+    /// its date folder first, then where downloads went before date
+    /// folders and before each account got its own folder, so files
+    /// already there keep being found and opened where they are;
+    /// nothing is moved or deleted. A document's own name can belong
+    /// to another document, so only names carrying their message
+    /// (photos, videos, voice notes) are trusted here; a document is
+    /// found by the path recorded when it downloaded.
     pub(super) fn in_download_folder(&self, fetch: &Fetch) -> Option<PathBuf> {
         if fetch.kind == ContentKind::Document {
             return None;
         }
-        [self.chat_folder(fetch), self.legacy_chat_folder(fetch)]
-            .into_iter()
-            .flatten()
-            .map(|folder| folder.join(fetch.save_name()))
-            .find(|path| path.exists())
+        [
+            self.chat_folder(fetch),
+            self.undated_chat_folder(fetch),
+            self.legacy_chat_folder(fetch),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|folder| folder.join(fetch.save_name()))
+        .find(|path| path.exists())
     }
 
-    /// The chosen folder's folder for `fetch`'s chat: the account's own
-    /// folder, named by its phone number, then the chat's. Nothing
-    /// while the account's number is not known yet: a download then
-    /// stays in natizap's media folder rather than mixing accounts in
-    /// one chat folder.
+    /// The chosen folder's folder for `fetch`: the account's own
+    /// folder, named by its phone number, then the chat's, then the
+    /// message's local date. Nothing while the account's number is
+    /// not known yet: a download then stays in natizap's media
+    /// folder rather than mixing accounts in one chat folder. A
+    /// message whose date cannot be read keeps the chat's folder
+    /// itself, where downloads went before date folders.
     fn chat_folder(&self, fetch: &Fetch) -> Option<PathBuf> {
+        let folder = self.undated_chat_folder(fetch)?;
+        Some(match date_folder_name(fetch.sent_at) {
+            Some(date) => folder.join(date),
+            None => folder,
+        })
+    }
+
+    /// The chat's folder itself, where downloads went before date
+    /// folders. Looked in for files already there, and written to
+    /// only for a message whose date cannot be read.
+    fn undated_chat_folder(&self, fetch: &Fetch) -> Option<PathBuf> {
         if fetch.kind == ContentKind::Sticker || fetch.view_once {
             return None;
         }
@@ -112,6 +134,16 @@ impl MessageLog {
             .or_else(|| chat.phone_number().map(|number| format!("+{number}")))
             .unwrap_or_else(|| chat.as_str().to_owned())
     }
+}
+
+/// A message's date folder name, `YYYY-MM-DD` in local time, from
+/// when it was sent in Unix seconds; nothing when that moment
+/// cannot be read as a local date.
+fn date_folder_name(sent_at: i64) -> Option<String> {
+    Local
+        .timestamp_opt(sent_at, 0)
+        .single()
+        .map(|sent| sent.format("%Y-%m-%d").to_string())
 }
 
 /// `folder`/`name`, or the next free name beside it: a file already

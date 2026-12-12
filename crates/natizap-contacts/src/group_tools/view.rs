@@ -10,7 +10,7 @@ use natizap_ui::{
     AlertDialog, Button, ButtonSize, ButtonVariant, Icon, TextInput, Tr as _, fill, separator,
 };
 
-use super::{Bulk, Inactive};
+use super::{Bulk, Export, Inactive};
 use crate::members::listed;
 use crate::panel::ProfilePanel;
 use crate::sections::row;
@@ -53,19 +53,53 @@ impl ProfilePanel {
                             .flex()
                             .flex_col()
                             .child(row(Icon::Download, cx.tr("Export members (CSV)"), theme))
+                            .child(row(Icon::Copy, cx.tr("Copy numbers"), theme))
                             .child(row(Icon::Clock, cx.tr("Inactive members"), theme))
                             .child(row(Icon::Plus, cx.tr("Add members in bulk"), theme)),
                     ),
             );
         }
         section = section
-            .child(
-                row(Icon::Download, cx.tr("Export members (CSV)"), theme)
-                    .id("export-members")
-                    .cursor_pointer()
-                    .hover(|row| row.bg(rgb(theme.raised)))
-                    .on_click(cx.listener(|panel, _, _, cx| panel.export_members(cx))),
-            )
+            .child(self.export_row(
+                "export-members",
+                Icon::Download,
+                cx.tr("Export members (CSV)"),
+                theme,
+                cx,
+                |panel, cx| panel.export_members(Export::All, cx),
+            ))
+            .child(self.export_row(
+                "export-members-saved",
+                Icon::Download,
+                cx.tr("Export saved contacts (CSV)"),
+                theme,
+                cx,
+                |panel, cx| panel.export_members(Export::Saved, cx),
+            ))
+            .child(self.export_row(
+                "export-members-unsaved",
+                Icon::Download,
+                cx.tr("Export unsaved contacts (CSV)"),
+                theme,
+                cx,
+                |panel, cx| panel.export_members(Export::Unsaved, cx),
+            ))
+            .child(self.export_row(
+                "copy-numbers",
+                Icon::Copy,
+                cx.tr("Copy numbers"),
+                theme,
+                cx,
+                |panel, cx| panel.copy_numbers(Export::All, cx),
+            ))
+            .child(self.export_row(
+                "copy-numbers-unsaved",
+                Icon::Copy,
+                cx.tr("Copy unsaved numbers"),
+                theme,
+                cx,
+                |panel, cx| panel.copy_numbers(Export::Unsaved, cx),
+            ))
             .child(self.inactive_section(theme, cx))
             .child(self.bulk_section(theme, cx));
         if let Some(note) = &self.tools.note {
@@ -100,6 +134,23 @@ impl ProfilePanel {
             );
         }
         Some(section)
+    }
+
+    /// One group-tools action row, pressed to run `action`.
+    fn export_row(
+        &self,
+        id: &'static str,
+        icon: Icon,
+        label: &'static str,
+        theme: Theme,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<Div> {
+        row(icon, label, theme)
+            .id(id)
+            .cursor_pointer()
+            .hover(|row| row.bg(rgb(theme.raised)))
+            .on_click(cx.listener(move |panel, _, _, cx| action(panel, cx)))
     }
 
     /// Who has not written lately, by the history on this computer.
@@ -181,10 +232,7 @@ impl ProfilePanel {
                 quiet.then(|| {
                     (
                         member.name.trim_start_matches("~ ").to_owned(),
-                        member
-                            .phone
-                            .clone()
-                            .or_else(|| member.address.phone_number()),
+                        member.phone.clone().or_else(|| member.number.clone()),
                         last,
                     )
                 })

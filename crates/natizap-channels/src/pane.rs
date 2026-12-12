@@ -1,13 +1,19 @@
 //! The Channels place: the channels followed, and a field to follow one by
-//! its link.
+//! its link. A right click on a channel's name offers what a chat's
+//! menu does, its automatic-download rule in a submenu flying out
+//! beside it.
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, FontWeight, SharedString, Window, div, px, rgb, svg};
-use natizap_protocol::Channel;
+use gpui::{
+    Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Window, div, point, px,
+    rgb, svg,
+};
+use natizap_protocol::{Channel, ChatId};
 use natizap_ui::theme::{ActiveTheme as _, DISPLAY_FONT, Theme};
-use natizap_ui::{Icon, Submitted, TextInput, Tr as _, avatar, fill, verified_seal};
+use natizap_ui::{Icon, Menu, Submitted, TextInput, Tr as _, avatar, fill, verified_seal};
 
 use crate::book::{ChannelBook, FollowError};
+use crate::media::AutoRule;
 
 /// The channels followed, in place of the chat list.
 pub struct ChannelsPane {
@@ -15,6 +21,16 @@ pub struct ChannelsPane {
     following: Entity<TextInput>,
     /// Why the last link could not be followed.
     problem: Option<FollowError>,
+    /// The right-click menu open on a channel's name, if any.
+    menu: Option<ChannelMenu>,
+}
+
+/// A channel's menu: which channel, where it was clicked, and
+/// whether its download submenu flies out beside it.
+struct ChannelMenu {
+    channel: ChatId,
+    at: Point<Pixels>,
+    download_open: bool,
 }
 
 impl std::fmt::Debug for ChannelsPane {
@@ -35,6 +51,7 @@ impl ChannelsPane {
             book,
             following,
             problem: None,
+            menu: None,
         }
     }
 
@@ -62,6 +79,7 @@ impl ChannelsPane {
     fn row(channel: &Channel, open: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = *cx.theme();
         let id = channel.id.clone();
+        let menu_id = channel.id.clone();
         let followers = followers(channel.followers, cx);
         div()
             .id(SharedString::from(format!(
@@ -81,6 +99,17 @@ impl ChannelsPane {
             .on_click(cx.listener(move |pane, _, _, cx| {
                 pane.book.update(cx, |book, cx| book.open(id.clone(), cx));
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |pane, event: &gpui::MouseDownEvent, _, cx| {
+                    pane.menu = Some(ChannelMenu {
+                        channel: menu_id.clone(),
+                        at: event.position,
+                        download_open: false,
+                    });
+                    cx.notify();
+                }),
+            )
             .child(avatar(channel.id.as_str(), &channel.name, None, px(44.0)))
             .child(
                 div()
@@ -123,6 +152,147 @@ impl ChannelsPane {
     }
 }
 
+impl ChannelsPane {
+    /// The open channel menu, if any: open, mute, unfollow, and
+    /// whether its media downloads automatically, that last in a
+    /// submenu flying out to the menu's right with a tick on the rule
+    /// in force, flipping left when the window has no room, as a
+    /// chat's menu does.
+    fn channel_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let open = self.menu.as_ref()?;
+        let channel = self
+            .book
+            .read(cx)
+            .channels()
+            .iter()
+            .find(|channel| channel.id == open.channel)?
+            .clone();
+        let rule = self.book.read(cx).auto_rule_of(&channel.id);
+        let view = cx.weak_entity();
+        let muted = channel.muted;
+        let menu = Menu::new()
+            .on_dismiss({
+                let view = view.clone();
+                move |_: &mut Window, cx: &mut gpui::App| {
+                    let _ = view.update(cx, |pane, cx| {
+                        pane.menu = None;
+                        cx.notify();
+                    });
+                }
+            })
+            .action(
+                Icon::Channel,
+                cx.tr("Open channel"),
+                channel_act(&view, &channel.id, |book, id, cx| {
+                    book.open(id.clone(), cx);
+                }),
+            )
+            .action(
+                Icon::Muted,
+                cx.tr(if muted {
+                    "Unmute updates"
+                } else {
+                    "Mute updates"
+                }),
+                channel_act(&view, &channel.id, move |book, id, cx| {
+                    book.set_muted(id, !muted, cx);
+                }),
+            )
+            .separator()
+            .submenu(
+                Icon::Download,
+                cx.tr("Download files automatically"),
+                open.download_open,
+                {
+                    let view = view.clone();
+                    move |_, cx| {
+                        let _ = view.update(cx, |pane, cx| {
+                            if let Some(menu) = &mut pane.menu {
+                                menu.download_open = true;
+                            }
+                            cx.notify();
+                        });
+                    }
+                },
+            )
+            .separator()
+            .danger(
+                Icon::Trash,
+                cx.tr("Unfollow"),
+                channel_act(&view, &channel.id, |book, id, cx| {
+                    book.unfollow(id, cx);
+                }),
+            );
+        if !open.download_open {
+            return Some(menu.at(open.at).into_any_element());
+        }
+        let mut flyout = Menu::new();
+        for (choice, label) in [
+            (AutoRule::Default, "Default"),
+            (AutoRule::Always, "Always"),
+            (AutoRule::Never, "Never"),
+        ] {
+            let (view, id) = (view.clone(), channel.id.clone());
+            let label = if rule == choice {
+                format!("✓ {}", cx.tr(label))
+            } else {
+                cx.tr(label).to_owned()
+            };
+            flyout = flyout.action(Icon::Download, label, move |_, cx| {
+                let _ = view.update(cx, |pane, cx| {
+                    pane.menu = None;
+                    pane.book
+                        .update(cx, |book, cx| book.set_auto_rule_for(&id, choice, cx));
+                });
+            });
+        }
+        let room = window.viewport_size().width - px(8.0);
+        let flipped =
+            open.at.x + menu.estimated_width() + px(4.0) + flyout.estimated_width() > room;
+        let anchor = if flipped {
+            point(open.at.x - flyout.estimated_width() - px(4.0), open.at.y)
+        } else {
+            open.at
+        };
+        // Hiding the flyout once the pointer moves away from it and
+        // its parent, only while this menu is still the one showing,
+        // so a hide counting down cannot close a flyout opened since.
+        let (view, channel, at) = (view.clone(), open.channel.clone(), open.at);
+        Some(
+            menu.flyout(flyout, flipped, move |_, cx| {
+                let _ = view.update(cx, |pane, cx| {
+                    if let Some(menu) = &mut pane.menu
+                        && menu.channel == channel
+                        && menu.at == at
+                        && menu.download_open
+                    {
+                        menu.download_open = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .at(anchor)
+            .into_any_element(),
+        )
+    }
+}
+
+/// A channel menu action: closes the menu, then runs `run` on the
+/// book for `channel`.
+fn channel_act(
+    view: &gpui::WeakEntity<ChannelsPane>,
+    channel: &ChatId,
+    run: impl Fn(&mut ChannelBook, &ChatId, &mut Context<ChannelBook>) + 'static,
+) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
+    let (view, channel) = (view.clone(), channel.clone());
+    move |_, cx| {
+        let _ = view.update(cx, |pane, cx| {
+            pane.menu = None;
+            pane.book.update(cx, |book, cx| run(book, &channel, cx));
+        });
+    }
+}
+
 /// "12,4 mil seguidores" style counts, as WhatsApp shortens them.
 pub(crate) fn followers(count: u64, cx: &gpui::App) -> String {
     #[expect(
@@ -161,7 +331,7 @@ fn problem_line(problem: &FollowError, theme: Theme, cx: &gpui::App) -> impl Int
 }
 
 impl Render for ChannelsPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let (channels, open) = {
             let book = self.book.read(cx);
@@ -180,6 +350,7 @@ impl Render for ChannelsPane {
         let empty = rows.is_empty();
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .gap_2()
@@ -239,5 +410,6 @@ impl Render for ChannelsPane {
                         )
                     }),
             )
+            .children(self.channel_menu(window, cx))
     }
 }

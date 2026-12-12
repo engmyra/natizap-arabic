@@ -2,6 +2,8 @@
 //! arranged it: a bar only, docked over the chat, filling the chat's area,
 //! or floating as a small picture. Chats stay beside it in all of them.
 
+use std::time::Duration;
+
 use gpui::{Context, Pixels, Size, px, size};
 
 use super::CallDesk;
@@ -135,6 +137,28 @@ impl CallDesk {
     /// How tall the floating picture is for a `width`.
     pub(crate) fn floating_height(width: Pixels) -> Pixels {
         width * FLOATING_ASPECT
+    }
+
+    /// Where the user left the call's small floating window, as screen
+    /// coordinates, if they have moved it.
+    #[must_use]
+    pub fn mini_place(&self) -> Option<(f32, f32)> {
+        self.choices.mini_place
+    }
+
+    /// Keeps the small floating window at `place`, for the next calls
+    /// and the next runs, once it rests there: a drag sets dozens.
+    pub fn set_mini_place(&mut self, place: (f32, f32), cx: &mut Context<Self>) {
+        if self.choices.mini_place == Some(place) {
+            return;
+        }
+        self.choices.mini_place = Some(place);
+        self.keeping = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |desk, cx| desk.choices.write(desk.settings.clone(), cx));
+        }));
     }
 
     /// Keeps the docked call's height and the floating picture's width,

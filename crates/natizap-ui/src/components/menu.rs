@@ -1,14 +1,17 @@
 //! A list of actions that floats over the window, e.g. on a right click.
 //! An entry can open a submenu beside the menu, as a flyout panel to its
 //! right (to its left when the window has no room on the right), while
-//! the menu itself stays showing.
+//! the menu itself stays showing. The flyout hides once the pointer has
+//! left both its parent entry and the flyout panel, after a short grace
+//! so a diagonal move into the flyout still lands there.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, MouseButton, Pixels, Point, SharedString, Window, anchored, deferred, div, px, rgb,
-    svg,
+    App, Div, Entity, MouseButton, Pixels, Point, SharedString, Window, anchored, deferred, div,
+    px, rgb, svg,
 };
 
 use crate::Icon;
@@ -23,6 +26,9 @@ enum Entry {
         icon: Icon,
         label: SharedString,
         danger: bool,
+        /// Greyed out and unpickable, e.g. Paste image with no picture
+        /// on the clipboard.
+        disabled: bool,
         on_select: Handler,
     },
     /// An entry whose submenu is showing beside the menu, or would on
@@ -61,6 +67,122 @@ const SEPARATOR_HEIGHT: f32 = 9.0;
 const LEAST_WIDTH: f32 = 224.0;
 /// The room between a menu and its flyout.
 const FLYOUT_GAP: f32 = 4.0;
+/// How long a flyout stays after the pointer leaves its parent entry
+/// and the flyout panel, so crossing the gap or a row below the parent
+/// on the way into the flyout does not close it first.
+const FLYOUT_GRACE: Duration = Duration::from_millis(300);
+
+/// The submenu showing beside a menu: its entries, whether it flipped
+/// to the menu's left for want of room on the right, and what hides it
+/// once the pointer has moved away from it and its parent entry.
+struct Flyout {
+    menu: Box<Menu>,
+    flipped: bool,
+    on_close: Handler,
+}
+
+/// Where the pointer is around a showing flyout, kept across frames
+/// while the flyout shows. Entering the parent entry or the flyout
+/// panel bumps `generation`, cancelling a hide already counting down;
+/// leaving both schedules one under the generation it bumped to, and
+/// only that generation may hide the flyout when its grace runs out.
+/// The parent is named by entry index, not just present or not, so
+/// leaving the old parent after entering another one (the two hover
+/// changes arrive in either order) does not hide the new flyout.
+#[derive(Default)]
+struct FlyoutHover {
+    generation: u64,
+    parent: Option<usize>,
+    inside_flyout: bool,
+}
+
+impl FlyoutHover {
+    /// The pointer is somewhere that keeps the flyout: a hide counting
+    /// down is called off.
+    fn keep(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// The generation a hide may run under, when the pointer is away
+    /// from both the parent entry and the flyout panel.
+    fn away(&mut self) -> Option<u64> {
+        if self.parent.is_some() || self.inside_flyout {
+            return None;
+        }
+        self.keep();
+        Some(self.generation)
+    }
+}
+
+/// A showing flyout's hover state and what hides it, handed to the
+/// parent entries, the menu's other rows and the flyout panel.
+#[derive(Clone)]
+struct FlyoutTracker {
+    hover: Entity<FlyoutHover>,
+    on_close: Handler,
+}
+
+impl FlyoutTracker {
+    fn entered_parent(&self, index: usize, cx: &mut App) {
+        self.hover.update(cx, |hover, _| {
+            hover.parent = Some(index);
+            hover.keep();
+        });
+    }
+
+    fn left_parent(&self, index: usize, window: &mut Window, cx: &mut App) {
+        self.hover.update(cx, |hover, _| {
+            if hover.parent == Some(index) {
+                hover.parent = None;
+            }
+        });
+        self.schedule_hide(window, cx);
+    }
+
+    fn entered_flyout(&self, cx: &mut App) {
+        self.hover.update(cx, |hover, _| {
+            hover.inside_flyout = true;
+            hover.keep();
+        });
+    }
+
+    fn left_flyout(&self, window: &mut Window, cx: &mut App) {
+        self.hover
+            .update(cx, |hover, _| hover.inside_flyout = false);
+        self.schedule_hide(window, cx);
+    }
+
+    /// The pointer reached a row of the menu that opens no submenu:
+    /// away from the flyout, whatever order the hover changes arrived
+    /// in, so the flyout hides once the grace runs out.
+    fn entered_action(&self, window: &mut Window, cx: &mut App) {
+        self.hover.update(cx, |hover, _| {
+            hover.parent = None;
+            hover.inside_flyout = false;
+        });
+        self.schedule_hide(window, cx);
+    }
+
+    /// Hides the flyout after [`FLYOUT_GRACE`], unless the pointer
+    /// comes back to the parent entry or the flyout panel first.
+    fn schedule_hide(&self, window: &mut Window, cx: &mut App) {
+        let Some(generation) = self.hover.update(cx, |hover, _| hover.away()) else {
+            return;
+        };
+        let hover = self.hover.clone();
+        let on_close = Rc::clone(&self.on_close);
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor().timer(FLYOUT_GRACE).await;
+                let _ = cx.update(|window, cx| {
+                    if hover.read(cx).generation == generation {
+                        on_close(window, cx);
+                    }
+                });
+            })
+            .detach();
+    }
+}
 
 /// A menu of actions. Build it with [`Menu::new`], then show it where the
 /// user clicked with [`Menu::at`], or inline (as the gallery does).
@@ -68,9 +190,8 @@ const FLYOUT_GAP: f32 = 4.0;
 pub struct Menu {
     entries: Vec<Entry>,
     on_dismiss: Option<Handler>,
-    /// The submenu showing beside this menu, and whether it flipped to
-    /// the left for want of room on the right.
-    flyout: Option<(Box<Menu>, bool)>,
+    /// The submenu showing beside this menu, if one is.
+    flyout: Option<Flyout>,
 }
 
 impl std::fmt::Debug for Menu {
@@ -110,6 +231,7 @@ impl Menu {
             icon,
             label: label.into(),
             danger: false,
+            disabled: false,
             on_select: Rc::new(on_select),
         });
         self
@@ -127,7 +249,23 @@ impl Menu {
             icon,
             label: label.into(),
             danger: true,
+            disabled: false,
             on_select: Rc::new(on_select),
+        });
+        self
+    }
+
+    /// An action that cannot be picked now, greyed out: it stays in
+    /// place so the menu does not change shape, e.g. Paste image with
+    /// no picture on the clipboard.
+    #[must_use]
+    pub fn disabled_action(mut self, icon: Icon, label: impl Into<SharedString>) -> Self {
+        self.entries.push(Entry::Action {
+            icon,
+            label: label.into(),
+            danger: false,
+            disabled: true,
+            on_select: Rc::new(|_, _| {}),
         });
         self
     }
@@ -159,9 +297,23 @@ impl Menu {
     /// on the right (see [`Menu::estimated_width`]) and anchors the pair
     /// so this menu stays where it was clicked. Pressing outside both
     /// panels dismisses, as pressing outside the menu alone does.
+    /// `on_close` hides the flyout, leaving the menu showing, once the
+    /// pointer has left the parent entry and the flyout panel (a row
+    /// that opens no submenu counts as away, another submenu's parent
+    /// swaps the flyout to it instead) and a short grace for a diagonal
+    /// move into the flyout has run out.
     #[must_use]
-    pub fn flyout(mut self, submenu: Menu, flipped: bool) -> Self {
-        self.flyout = Some((Box::new(submenu), flipped));
+    pub fn flyout(
+        mut self,
+        submenu: Menu,
+        flipped: bool,
+        on_close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.flyout = Some(Flyout {
+            menu: Box::new(submenu),
+            flipped,
+            on_close: Rc::new(on_close),
+        });
         self
     }
 
@@ -227,10 +379,17 @@ impl Menu {
 }
 
 impl RenderOnce for Menu {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
         let on_dismiss = self.on_dismiss;
         let flyout = self.flyout;
+        // The flyout's hover state lives as long as it keeps showing,
+        // across the menu's redraws, so a hide counting down can still
+        // be called off by the pointer coming back.
+        let tracker = flyout.as_ref().map(|flyout| FlyoutTracker {
+            hover: window.use_keyed_state("menu-flyout-hover", cx, |_, _| FlyoutHover::default()),
+            on_close: Rc::clone(&flyout.on_close),
+        });
         // The flyout's first row sits level with the entry that opened
         // it; the anchored pair is kept inside the window as a whole, so
         // a flyout that would run off the bottom is clamped up with it.
@@ -240,11 +399,27 @@ impl RenderOnce for Menu {
             .take_while(|entry| !matches!(entry, Entry::Submenu { open: true, .. }))
             .map(Entry::height)
             .sum::<f32>();
-        let main_panel = panel(self.entries, theme);
-        let beside = flyout.map(|(submenu, flipped)| {
+        let main_panel = panel(self.entries, theme, tracker.as_ref());
+        let beside = flyout.map(|flyout| {
+            let flipped = flyout.flipped;
             let flyout_panel = div()
+                .id("menu-flyout")
                 .pt(px(level.max(0.0)))
-                .child(panel(submenu.entries, theme));
+                // Inside the flyout panel (its rows included) keeps it;
+                // leaving it hides it once the grace runs out, unless
+                // the pointer is back on the parent entry by then.
+                .when_some(tracker, |panel, tracker| {
+                    panel.on_hover(move |hovered, window, cx| {
+                        if *hovered {
+                            tracker.entered_flyout(cx);
+                        } else {
+                            tracker.left_flyout(window, cx);
+                        }
+                    })
+                })
+                // The flyout's own rows open nothing beside it, so they
+                // get no tracker: reaching one is inside, not away.
+                .child(panel(flyout.menu.entries, theme, None));
             (flyout_panel, flipped)
         });
         let mut pair = div()
@@ -266,8 +441,10 @@ impl RenderOnce for Menu {
     }
 }
 
-/// One menu panel: its entries on glass.
-fn panel(entries: Vec<Entry>, theme: Theme) -> Div {
+/// One menu panel: its entries on glass. `tracker` is the showing
+/// flyout's, for the menu panel beside it; the flyout panel itself and
+/// a menu with no flyout pass none.
+fn panel(entries: Vec<Entry>, theme: Theme, tracker: Option<&FlyoutTracker>) -> Div {
     div()
         // Grows past its usual width for a long item, as translations
         // often are, rather than letting it spill out.
@@ -289,14 +466,24 @@ fn panel(entries: Vec<Entry>, theme: Theme) -> Div {
                         icon,
                         label,
                         danger,
+                        disabled,
                         on_select,
-                    } => action_row(index, icon, label, danger, on_select, theme),
+                    } => action_row(
+                        index,
+                        icon,
+                        label,
+                        danger,
+                        disabled,
+                        on_select,
+                        tracker.cloned(),
+                        theme,
+                    ),
                     Entry::Submenu {
                         icon,
                         label,
                         open,
                         on_open,
-                    } => submenu_row(index, icon, label, open, on_open, theme),
+                    } => submenu_row(index, icon, label, open, on_open, tracker.cloned(), theme),
                 }),
         )
 }
@@ -306,10 +493,14 @@ fn action_row(
     icon: Icon,
     label: SharedString,
     danger: bool,
+    disabled: bool,
     on_select: Handler,
+    tracker: Option<FlyoutTracker>,
     theme: Theme,
 ) -> Div {
-    let (ink, glyph) = if danger {
+    let (ink, glyph) = if disabled {
+        (theme.muted, theme.muted)
+    } else if danger {
         (theme.alert, theme.alert)
     } else {
         (theme.text, theme.muted)
@@ -325,13 +516,27 @@ fn action_row(
             .rounded_md()
             .text_size(px(14.0))
             .text_color(rgb(ink))
-            .cursor_pointer()
-            .hover(|row| row.bg(rgb(theme.raised)))
-            // On press, so the action runs even when the press also counts
-            // as a click outside another floating element.
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                cx.stop_propagation();
-                on_select(window, cx);
+            .when(!disabled, |row| {
+                row.cursor_pointer()
+                    .hover(|row| row.bg(rgb(theme.raised)))
+                    // A row opening no submenu is away from a showing
+                    // flyout: reaching it hides the flyout after the
+                    // grace, unless the pointer is only crossing it
+                    // on the way into the flyout.
+                    .when_some(tracker, |row, tracker| {
+                        row.on_hover(move |hovered, window, cx| {
+                            if *hovered {
+                                tracker.entered_action(window, cx);
+                            }
+                        })
+                    })
+                    // On press, so the action runs even when the press
+                    // also counts as a click outside another floating
+                    // element.
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_select(window, cx);
+                    })
             })
             .child(
                 svg()
@@ -352,9 +557,11 @@ fn submenu_row(
     label: SharedString,
     open: bool,
     on_open: Handler,
+    tracker: Option<FlyoutTracker>,
     theme: Theme,
 ) -> Div {
     let hovered = Rc::clone(&on_open);
+    let hover_tracker = tracker.clone();
     div().px_1().child(
         div()
             .id(("menu-submenu", index))
@@ -371,13 +578,24 @@ fn submenu_row(
             .hover(|row| row.bg(rgb(theme.raised)))
             // Hovering another parent swaps the flyout to it; pressing
             // opens it too, for a pointer that arrived without hovering.
+            // Leaving a parent hides its flyout after the grace, unless
+            // the pointer reaches the flyout (or another parent, which
+            // swaps) first.
             .on_hover(move |hovered_now, window, cx| {
                 if *hovered_now {
+                    if let Some(tracker) = &hover_tracker {
+                        tracker.entered_parent(index, cx);
+                    }
                     hovered(window, cx);
+                } else if let Some(tracker) = &hover_tracker {
+                    tracker.left_parent(index, window, cx);
                 }
             })
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 cx.stop_propagation();
+                if let Some(tracker) = &tracker {
+                    tracker.entered_parent(index, cx);
+                }
                 on_open(window, cx);
             })
             .child(

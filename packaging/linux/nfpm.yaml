@@ -12,10 +12,10 @@ section: net
 priority: optional
 maintainer: Murillo Deolino <88172584+Murilinho145SG@users.noreply.github.com>
 description: |
-  A native desktop WhatsApp client, written in Rust with GPUI.
+  YAYAChats, a native desktop WhatsApp client written in Rust with GPUI.
   Links to the phone as a companion device and speaks the WhatsApp
   multi-device protocol directly; keys and history stay on the machine.
-vendor: natizap
+vendor: YAYAChats
 homepage: https://github.com/Murilinho145SG/natizap
 license: AGPL-3.0-or-later
 
@@ -26,7 +26,7 @@ contents:
       mode: 0755
   - src: packaging/linux/natizap.desktop
     dst: /usr/share/applications/natizap.desktop
-  - src: brand/natizap-icon.png
+  - src: brand/yayachats-icon-512.png
     dst: /usr/share/icons/hicolor/512x512/apps/natizap.png
   - src: LICENSE
     dst: /usr/share/licenses/natizap/LICENSE

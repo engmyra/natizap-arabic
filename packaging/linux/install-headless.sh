@@ -60,7 +60,7 @@ tar -xzf "$work/$archive_name" -C "$install_dir" --strip-components=1
 mkdir -p "$unit_dir"
 cat > "$unit_dir/natizap.service" << EOF
 [Unit]
-Description=natizap, WhatsApp without a window
+Description=YAYAChats, WhatsApp without a window
 Wants=network-online.target
 After=network-online.target
 

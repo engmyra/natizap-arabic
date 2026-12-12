@@ -17,7 +17,7 @@ use natizap_ui::{Button, ButtonVariant, Icon, fill};
 
 use crate::items::file_size;
 use crate::log::MessageLog;
-use crate::storage::{DuplicateGroup, FileKind, StorageReport, StoredFile};
+use crate::storage::{DeleteOutcome, DuplicateGroup, FileKind, StorageReport, StoredFile};
 
 mod sections;
 
@@ -28,8 +28,9 @@ enum Confirm {
     One(StoredFile),
     /// Every duplicate copy but the one kept in each group.
     Duplicates,
-    /// The cleanup preview's files.
-    Cleanup(Vec<StoredFile>),
+    /// The cleanup preview's files, and what they are (how old, in
+    /// which chat), said in the confirmation.
+    Cleanup(Vec<StoredFile>, String),
 }
 
 /// Shows what `log`'s downloaded attachments take, and frees them.
@@ -48,8 +49,10 @@ pub struct StorageSettings {
     /// The chat a cleanup is scoped to: its key and name.
     cleanup_chat: Option<(String, String)>,
     confirm: Option<Confirm>,
-    /// What the last deletion freed, said until the next scan.
-    freed: Option<(usize, u64)>,
+    /// What the last deletion did, said until the next scan; its
+    /// dialog shows until dismissed.
+    outcome: Option<DeleteOutcome>,
+    result_open: bool,
 }
 
 impl std::fmt::Debug for StorageSettings {
@@ -78,7 +81,8 @@ impl StorageSettings {
             cleanup_days: 90,
             cleanup_chat: None,
             confirm: None,
-            freed: None,
+            outcome: None,
+            result_open: false,
         };
         page.rescan(cx);
         page
@@ -141,9 +145,10 @@ impl StorageSettings {
         }
         let deleting = self.log.update(cx, |log, cx| log.delete_stored(files, cx));
         cx.spawn(async move |this, cx| {
-            let freed = deleting.await;
+            let outcome = deleting.await;
             let _ = this.update(cx, |this, cx| {
-                this.freed = Some(freed);
+                this.outcome = Some(outcome);
+                this.result_open = true;
                 this.rescan(cx);
             });
         })
@@ -326,11 +331,14 @@ impl Render for StorageSettings {
             .flex()
             .flex_col()
             .child(self.summary(theme, cx))
-            .children(self.freed.map(|(count, size)| {
+            .children(self.outcome.as_ref().map(|outcome| {
                 note(
                     fill(
                         cx.tr("{count} files deleted, {size} freed."),
-                        &[("count", &count.to_string()), ("size", &file_size(size))],
+                        &[
+                            ("count", &outcome.deleted.to_string()),
+                            ("size", &file_size(outcome.freed)),
+                        ],
                     ),
                     theme,
                 )
@@ -348,6 +356,7 @@ impl Render for StorageSettings {
                 .child(self.cleanup(&report, theme, cx));
         }
         page.children(self.confirm_dialog(cx))
+            .children(self.result_dialog(cx))
     }
 }
 

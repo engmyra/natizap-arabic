@@ -127,7 +127,7 @@ impl StorageSettings {
                             .min_w_0()
                             .truncate()
                             .text_size(px(13.5))
-                            .child(scope),
+                            .child(scope.clone()),
                     )
                     .when(self.cleanup_chat.is_some(), |line| {
                         line.child(
@@ -152,13 +152,21 @@ impl StorageSettings {
                 theme,
             ));
         if !files.is_empty() {
+            let what = format!(
+                "{} · {}",
+                fill(
+                    cx.tr("Older than {days} days"),
+                    &[("days", &self.cleanup_days.to_string())],
+                ),
+                scope
+            );
             section = section.child(
                 div().px_5().py_2().child(
                     Button::new("storage-cleanup-delete")
                         .label(cx.tr("Delete these files…"))
                         .variant(ButtonVariant::Secondary)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.confirm = Some(Confirm::Cleanup(files.clone()));
+                            this.confirm = Some(Confirm::Cleanup(files.clone(), what.clone()));
                             cx.notify();
                         })),
                 ),
@@ -167,8 +175,9 @@ impl StorageSettings {
         section
     }
 
-    /// Asking before a deletion: what goes, and that the messages
-    /// stay and can be downloaded again.
+    /// Asking before any deletion: how many files, how much they
+    /// take, what they are, and the first of them by name. Nothing
+    /// is deleted until Delete here is pressed.
     pub(super) fn confirm_dialog(&self, cx: &mut Context<Self>) -> Option<AlertDialog> {
         let confirm = self.confirm.as_ref()?;
         let view = cx.weak_entity();
@@ -181,12 +190,13 @@ impl StorageSettings {
                 });
             }
         };
-        let (title, files): (String, Vec<StoredFile>) = match confirm {
+        let (title, what, files): (String, String, Vec<StoredFile>) = match confirm {
             Confirm::One(file) => (
                 fill(
                     cx.tr("Delete {name} ({size})?"),
                     &[("name", &file.name()), ("size", &file_size(file.size))],
                 ),
+                chat_name(file, cx),
                 vec![file.clone()],
             ),
             Confirm::Duplicates => {
@@ -202,13 +212,21 @@ impl StorageSettings {
                     .unwrap_or_default();
                 (
                     fill(
-                        cx.tr("Delete {count} duplicate copies?"),
-                        &[("count", &copies.len().to_string())],
+                        cx.tr("Delete {count} duplicate copies ({size})?"),
+                        &[
+                            ("count", &copies.len().to_string()),
+                            (
+                                "size",
+                                &file_size(copies.iter().map(|file| file.size).sum()),
+                            ),
+                        ],
                     ),
+                    cx.tr("One copy of each duplicated file is kept.")
+                        .to_owned(),
                     copies,
                 )
             }
-            Confirm::Cleanup(files) => (
+            Confirm::Cleanup(files, what) => (
                 fill(
                     cx.tr("Delete {count} files ({size})?"),
                     &[
@@ -216,19 +234,108 @@ impl StorageSettings {
                         ("size", &file_size(files.iter().map(|file| file.size).sum())),
                     ],
                 ),
+                what.clone(),
                 files.clone(),
             ),
         };
+        let mut lines: Vec<String> = files
+            .iter()
+            .take(8)
+            .map(|file| format!("{} ({})", file.name(), file_size(file.size)))
+            .collect();
+        if files.len() > lines.len() {
+            lines.push(fill(
+                cx.tr("and {count} more"),
+                &[("count", &(files.len() - lines.len()).to_string())],
+            ));
+        }
         Some(
             AlertDialog::new(title, close.clone())
-                .description(cx.tr(
-                    "The files are deleted from this computer. Their messages stay \
-                     and the attachments can be downloaded again.",
+                .description(format!(
+                    "{what}\n{}",
+                    cx.tr(
+                        "The files are deleted from this computer. Their messages stay \
+                         and the attachments can be downloaded again, but they do not \
+                         download again on their own.",
+                    )
                 ))
+                .body(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .text_size(px(12.5))
+                        .children(lines.into_iter().map(|line| div().truncate().child(line))),
+                )
                 .action(cx.tr("Cancel"), ButtonVariant::Ghost, close)
                 .action(cx.tr("Delete"), ButtonVariant::Danger, move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.delete(files.clone(), cx));
                 }),
+        )
+    }
+
+    /// What the last deletion did, until dismissed: how many files
+    /// went, what that freed, and every file that could not be
+    /// deleted, with why.
+    pub(super) fn result_dialog(&self, cx: &mut Context<Self>) -> Option<AlertDialog> {
+        if !self.result_open {
+            return None;
+        }
+        let outcome = self.outcome.as_ref()?;
+        let view = cx.weak_entity();
+        let close = move |_: &mut Window, cx: &mut gpui::App| {
+            let _ = view.update(cx, |this, cx| {
+                this.result_open = false;
+                cx.notify();
+            });
+        };
+        let mut lines: Vec<String> = outcome
+            .failures
+            .iter()
+            .take(8)
+            .map(|(path, error)| {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                format!("{name} — {error}")
+            })
+            .collect();
+        if outcome.failures.len() > lines.len() {
+            lines.push(fill(
+                cx.tr("and {count} more"),
+                &[("count", &(outcome.failures.len() - lines.len()).to_string())],
+            ));
+        }
+        let description = if outcome.failures.is_empty() {
+            cx.tr("The files are gone from this computer.").to_owned()
+        } else {
+            fill(
+                cx.tr("{count} files could not be deleted and are still on this computer:"),
+                &[("count", &outcome.failures.len().to_string())],
+            )
+        };
+        Some(
+            AlertDialog::new(
+                fill(
+                    cx.tr("{count} files deleted, {size} freed."),
+                    &[
+                        ("count", &outcome.deleted.to_string()),
+                        ("size", &file_size(outcome.freed)),
+                    ],
+                ),
+                close.clone(),
+            )
+            .description(description)
+            .body(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(px(12.5))
+                    .children(lines.into_iter().map(|line| div().truncate().child(line))),
+            )
+            .action(cx.tr("OK"), ButtonVariant::Primary, close),
         )
     }
 }

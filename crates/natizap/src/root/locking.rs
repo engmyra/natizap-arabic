@@ -116,6 +116,12 @@ impl Root {
         cx.notify();
     }
 
+    /// Whether a lock screen is over the window, the app's or the
+    /// locked chats': Escape then belongs to it, not to a chat tab.
+    pub(super) fn locking_shown(&self) -> bool {
+        self.locking.screen.is_some() || self.locking.chats.is_some()
+    }
+
     /// The lock screen, while natizap is locked, with a call that rings
     /// meanwhile still showing over its corner.
     pub(super) fn locked_content(&self) -> Option<AnyElement> {

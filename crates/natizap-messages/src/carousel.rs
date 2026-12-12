@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use gpui::{AnyView, FocusHandle, Pixels, Point, ScrollHandle, Task};
 use natizap_protocol::ChatId;
+use natizap_ui::Zoom;
 
 use crate::items::MediaView;
 use crate::library::Shelved;
-use crate::zoom::Zoom;
 
 /// Which way the carousel last moved, to slide the next item in from that
 /// side.
