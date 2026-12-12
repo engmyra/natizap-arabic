@@ -8,7 +8,7 @@ use natizap_protocol::{ChatId, ContentKind};
 use natizap_ui::theme::Theme;
 
 use super::{MessageLog, OpenChat};
-use crate::export::{Export, Words};
+use crate::export::{Export, ExportOptions, Words};
 use crate::message::Message;
 use crate::store::MessageStore;
 use crate::text_search::{Case, Kind};
@@ -56,6 +56,16 @@ impl From<Message> for MessageRecord {
 }
 
 impl MessageLog {
+    /// What `chat` is called, as far as the names kept here say: a
+    /// saved name, else a chosen one, else its number.
+    pub(crate) fn name_of(&self, chat: &ChatId) -> String {
+        self.names
+            .get(chat)
+            .and_then(|name| name.saved.clone().or_else(|| name.chosen.clone()))
+            .or_else(|| chat.phone_number())
+            .unwrap_or_else(|| chat.as_str().to_owned())
+    }
+
     /// The newest `limit` messages filed under any of `chats`, sent before
     /// the Unix second `before` when given; oldest first. Read off the UI
     /// thread.
@@ -99,14 +109,15 @@ impl MessageLog {
         })
     }
 
-    /// Writes every message of `chat` into a new folder in `into`, in
-    /// `words` and `theme`. Returns the page written.
+    /// Writes `chat`'s messages into `into` as `options` chose, in
+    /// `words` and `theme`. Returns what was written.
     pub(crate) fn export(
         &self,
         chat: &OpenChat,
         into: PathBuf,
         words: Words,
         theme: Theme,
+        options: ExportOptions,
         cx: &App,
     ) -> Task<std::io::Result<PathBuf>> {
         let path = self.store_path.clone();
@@ -117,6 +128,7 @@ impl MessageLog {
             names: std::sync::Arc::clone(&self.names),
             words,
             theme,
+            options,
         };
         cx.background_spawn(async move {
             // SQLite reads its limit as a signed number.

@@ -16,6 +16,8 @@ use crate::list::{ChatList, ChatRow};
 pub(super) enum Folder {
     Chats,
     Archive,
+    /// The chats snoozed on this computer, until they wake.
+    Snoozed,
     /// The locked chats, opened with the app lock's password.
     Locked,
 }
@@ -25,6 +27,7 @@ impl Folder {
         match self {
             Self::Chats => list.rows(),
             Self::Archive => list.archived(),
+            Self::Snoozed => list.snoozed(),
             Self::Locked => list.locked(),
         }
     }
@@ -76,6 +79,21 @@ impl ChatListView {
                     theme,
                 )
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(LockedChatsRequested))),
+            )
+        })
+    }
+
+    /// The snoozed chats' way in, under the locked chats'.
+    pub(super) fn snoozed_entry(&self, theme: Theme, cx: &mut Context<Self>) -> Option<Div> {
+        let count = self.list.read(cx).snoozed().len();
+        (count > 0).then(|| {
+            div().child(
+                folder_row("snoozed", Icon::Clock, cx.tr("Snoozed"), count, theme).on_click(
+                    cx.listener(|view, _, _, cx| {
+                        view.folder = Folder::Snoozed;
+                        cx.notify();
+                    }),
+                ),
             )
         })
     }
@@ -176,6 +194,9 @@ fn folder_row(
 /// What the locked chats' heading says of them.
 pub(super) const LOCKED_ABOUT: &str = "Locked on this computer: they stay out of the list, and their notifications \
      say only that a message arrived.";
+
+/// What the snoozed chats' heading says of them.
+pub(super) const SNOOZED_ABOUT: &str = "Snoozed on this computer: out of the list and silent      until they wake, then back on their own.";
 
 /// What the archive's heading says of it.
 pub(super) const ARCHIVE_ABOUT: &str = "These chats stay archived when new messages arrive. To change this, \

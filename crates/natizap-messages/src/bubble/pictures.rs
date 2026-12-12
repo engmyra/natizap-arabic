@@ -82,14 +82,31 @@ pub(super) fn picture_bubble(
 ) -> Div {
     let theme = *cx.theme();
     let fill = Fill::of(bubble);
-    let picture = div().relative().child(render_media(
-        media,
-        view,
-        downloading,
-        fill.corners(Edges::all(true)),
-        theme,
-        cx,
-    ));
+    // Not here yet and not on its way: a small download button in the
+    // corner away from the time. While it downloads the ring over the
+    // picture shows the progress and stops it; once it is here the
+    // button goes, the menu keeping save and show-in-folder.
+    let button = (downloading.is_none() && !on_disk(media) && !media.fetch.view_once).then(|| {
+        let (view, media) = (view.clone(), media.clone());
+        download_disc(theme)
+            .id("media-download")
+            .tooltip(Tooltip::text(cx.tr("Download")))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = view.update(cx, |view, cx| view.download_media(&media, cx));
+            })
+    });
+    let picture = div()
+        .relative()
+        .child(render_media(
+            media,
+            view,
+            downloading,
+            fill.corners(Edges::all(true)),
+            theme,
+            cx,
+        ))
+        .children(button);
     framed(bubble, picture, media.size.0, meta, view, focus, cx)
 }
 
@@ -161,14 +178,38 @@ pub(super) fn album_bubble(
                 )
             })
     };
-    let download_all = {
+    // What is not here yet, and how far what is downloading got: a
+    // compact glass pill in the corner away from the time, gone once
+    // every picture is here.
+    let remaining = pictures.iter().filter(|media| !on_disk(media)).count();
+    let (received, size) = pictures
+        .iter()
+        .filter_map(|media| shown.download(media))
+        .fold((0u64, 0u64), |(received, size), download| {
+            (received + download.received, size + download.size)
+        });
+    let download_all = (remaining > 0).then(|| {
         let (view, bubble) = (view.clone(), bubble.clone());
-        capsule(theme)
+        let label = if size > 0 {
+            format!("{}%", received.min(size) * 100 / size)
+        } else {
+            remaining.to_string()
+        };
+        div()
             .id("album-download-all")
             .absolute()
             .top(px(CAPSULE_INSET))
-            .left(px(CAPSULE_INSET))
+            .right(px(CAPSULE_INSET))
+            .h(px(DOWNLOAD_DISC))
+            .px(px(9.0))
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded_full()
+            .bg(theme.scrim)
+            .map(|pill| theme.glass_low(pill))
             .cursor_pointer()
+            .hover(|pill| pill.bg(rgb(theme.raised)))
             .tooltip(Tooltip::text(cx.tr("Download all")))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
@@ -184,22 +225,22 @@ pub(super) fn album_bubble(
                 div()
                     .text_size(px(12.5))
                     .text_color(rgb(theme.text))
-                    .child(pictures.len().to_string()),
+                    .child(label),
             )
-    };
+    });
     let album = div()
         .relative()
         .w(px(mosaic::WIDTH))
         .max_w_full()
         .h(px(height))
-        .child(download_all)
         .children(
             tiles
                 .iter()
                 .zip(&pictures)
                 .enumerate()
                 .map(|(index, (place, media))| tile(index, *place, media)),
-        );
+        )
+        .children(download_all);
     framed(bubble, album, mosaic::WIDTH, meta, view, focus, cx)
 }
 
@@ -356,4 +397,36 @@ fn framed(
         .when(!Fill::of(bubble).top, |frame| frame.child(above))
         .child(picture)
         .children(caption)
+}
+
+/// Side of a picture's download button.
+const DOWNLOAD_DISC: f32 = 28.0;
+
+/// A small circular glass download button for a picture's top corner,
+/// away from its time and caption.
+fn download_disc(theme: Theme) -> Div {
+    div()
+        .absolute()
+        .top(px(CAPSULE_INSET))
+        .right(px(CAPSULE_INSET))
+        .size(px(DOWNLOAD_DISC))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme.scrim)
+        .map(|disc| theme.glass_low(disc))
+        .cursor_pointer()
+        .hover(|disc| disc.bg(rgb(theme.raised)))
+        .child(
+            svg()
+                .path(Icon::Download.path())
+                .size(px(15.0))
+                .text_color(rgb(theme.text)),
+        )
+}
+
+/// Whether `media`'s file is downloaded.
+fn on_disk(media: &MediaView) -> bool {
+    media.file.as_deref().is_some_and(std::path::Path::exists)
 }

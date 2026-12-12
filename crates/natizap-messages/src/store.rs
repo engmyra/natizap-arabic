@@ -179,6 +179,10 @@ const MIGRATIONS: &[&str] = &[
      CREATE TABLE gif_favorites (message_id TEXT PRIMARY KEY, at INTEGER NOT NULL);",
     // Video notes: short round videos, played inside a circle.
     "ALTER TABLE messages ADD COLUMN media_round INTEGER;",
+    // Scheduled messages and reminders that come round again: daily,
+    // weekly or monthly, empty for once.
+    "ALTER TABLE scheduled ADD COLUMN repeat TEXT;
+     ALTER TABLE reminders ADD COLUMN repeat TEXT;",
 ];
 
 /// Every message natizap has seen, on disk.

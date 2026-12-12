@@ -10,7 +10,9 @@ use natizap_ui::theme::Theme;
 use natizap_ui::{BadgeTone, Icon, Tr as _, badge, count_label, verified_seal};
 
 use super::ROW_HEIGHT;
+use super::snooze::wake_label;
 use crate::list::{ChatRow, Said};
+use natizap_ui::fill;
 
 /// What a chat's row says in place of its last message.
 pub(super) enum Line {
@@ -22,11 +24,13 @@ pub(super) enum Line {
     Draft(SharedString),
 }
 
-/// One chat's row; `line`, when given, shows in place of the last message.
+/// One chat's row; `line`, when given, shows in place of the last
+/// message, and `label_dots` are the colors of its labels' dots.
 pub(super) fn chat_row(
     row: &ChatRow,
     face: AnyElement,
     typing: Option<Line>,
+    label_dots: Vec<u32>,
     now: DateTime<Local>,
     theme: Theme,
     cx: &App,
@@ -38,6 +42,19 @@ pub(super) fn chat_row(
         .map_or_default(|sent_at| time_label(sent_at, now, &|text| cx.tr(text)));
 
     let badge = has_unread.then(|| unread_badge(row, theme));
+    let dots = (!label_dots.is_empty()).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(label_dots.into_iter().map(|color| {
+                div()
+                    .size(px(8.0))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(rgb(color))
+            }))
+    });
 
     div()
         .id(SharedString::from(row.id.as_str().to_owned()))
@@ -82,6 +99,7 @@ pub(super) fn chat_row(
                                     title.child(verified_seal(15.0, theme))
                                 }),
                         )
+                        .children(dots)
                         .child(
                             div()
                                 .text_size(px(12.0))
@@ -112,6 +130,18 @@ pub(super) fn chat_row(
                         .when(row.muted, |line| {
                             line.child(status_icon(Icon::Muted, theme))
                         })
+                        .children(row.snoozed_until.map(|until| {
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(status_icon(Icon::Clock, theme))
+                                .child(fill(
+                                    cx.tr("until {time}"),
+                                    &[("time", &wake_label(until, now, |text| cx.tr(text)))],
+                                ))
+                        }))
                         .when(row.pinned, |line| line.child(status_icon(Icon::Pin, theme)))
                         .children(badge),
                 ),

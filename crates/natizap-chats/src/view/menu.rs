@@ -23,8 +23,20 @@ pub(super) enum ChatPopup {
     Asking(ChatId, Question),
     /// The "Download files automatically" submenu, where the menu was.
     Download(ChatId, Point<Pixels>),
+    /// The Labels submenu, where the menu was.
+    Labels(ChatId, Point<Pixels>),
+    /// The labels to pick one to edit, where the Labels submenu was.
+    EditLabels(Point<Pixels>),
+    /// What a right click on a label's pill offers, where it happened.
+    LabelMenu(String, Point<Pixels>),
+    /// Asking before the label called this is deleted.
+    DeleteLabel(String),
+    /// The Snooze submenu, where the menu was.
+    Snooze(ChatId, Point<Pixels>),
     /// Saying why one more chat cannot be pinned.
     PinLimit,
+    /// Saying a password must be set before a chat can be locked.
+    LockPassword,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +61,11 @@ pub struct ChatForgotten {
 /// app opens the chat and goes back in it.
 #[derive(Debug, Clone)]
 pub struct EarlierRequested(pub ChatRow);
+
+/// The user asked to lock a chat while natizap has no password yet:
+/// the app opens the settings where one is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockPasswordRequested;
 
 /// The user let a chat through Do Not Disturb from its menu, or stopped
 /// letting it through.
@@ -77,7 +94,7 @@ impl ChatListView {
         cx.notify();
     }
 
-    fn close_popup(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_popup(&mut self, cx: &mut Context<Self>) {
         if self.popup.take().is_some() {
             cx.notify();
         }
@@ -90,6 +107,7 @@ impl ChatListView {
             list.rows()
                 .iter()
                 .chain(list.archived().iter())
+                .chain(list.snoozed().iter())
                 .chain(list.locked().iter())
                 .find(|row| row.id == *chat)
                 .cloned()
@@ -103,7 +121,24 @@ impl ChatListView {
                 .download_menu(&row(chat, cx)?, cx)
                 .at(*at)
                 .into_any_element(),
+            ChatPopup::Labels(chat, at) => self
+                .labels_menu(&row(chat, cx)?, cx)
+                .at(*at)
+                .into_any_element(),
+            ChatPopup::EditLabels(at) => self.labels_edit_menu(cx).at(*at).into_any_element(),
+            ChatPopup::LabelMenu(name, at) => self
+                .label_pill_menu(name.clone(), cx)
+                .at(*at)
+                .into_any_element(),
+            ChatPopup::DeleteLabel(name) => self
+                .delete_label_dialog(name.clone(), cx)
+                .into_any_element(),
+            ChatPopup::Snooze(chat, at) => self
+                .snooze_menu(&row(chat, cx)?, cx)
+                .at(*at)
+                .into_any_element(),
             ChatPopup::PinLimit => pin_limit(cx).into_any_element(),
+            ChatPopup::LockPassword => lock_password(cx).into_any_element(),
         })
     }
 
@@ -185,9 +220,17 @@ impl ChatListView {
                 }),
                 act(ChatAction::Archive(!archived)),
             );
-            if self.lock_available {
-                menu = menu.action(Icon::Lock, cx.tr("Lock chat"), lock(true));
-            }
+            // Locking is always offered; without a password it first
+            // says one must be set, and where.
+            menu = if self.lock_available {
+                menu.action(Icon::Lock, cx.tr("Lock chat"), lock(true))
+            } else {
+                menu.action(
+                    Icon::Lock,
+                    cx.tr("Lock chat"),
+                    show(&view, ChatPopup::LockPassword),
+                )
+            };
         }
         menu = self.quiet_items(menu, row, cx);
         // Archived chats cannot be pinned, as on the phone; locked ones
@@ -218,22 +261,31 @@ impl ChatListView {
                 act(ChatAction::MarkRead(false)),
             )
         };
-        menu = menu.action(Icon::Download, cx.tr("Download files automatically"), {
+        // Submenus swap the menu for themselves, where it was.
+        let swap = |make: fn(ChatId, Point<Pixels>) -> ChatPopup| {
             let (view, row) = (view.clone(), row.clone());
-            move |_, cx| {
+            move |_: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |this, cx| {
                     let at = match this.popup {
                         Some(ChatPopup::Menu(_, at)) => at,
                         _ => Point::default(),
                     };
-                    this.popup = Some(ChatPopup::Download(row.id.clone(), at));
+                    this.popup = Some(make(row.id.clone(), at));
                     cx.notify();
                 });
             }
-        });
-        if !self.labels.all.is_empty() {
-            menu = self.label_menu_items(menu.separator(), row, cx);
-        }
+        };
+        // The arrow says a submenu opens, as on the phone.
+        menu = menu.action(
+            Icon::Download,
+            format!("{} ›", cx.tr("Download files automatically")),
+            swap(ChatPopup::Download),
+        );
+        menu = menu.action(
+            Icon::Star,
+            format!("{} ›", cx.tr("Labels")),
+            swap(ChatPopup::Labels),
+        );
         self.lasting(menu.separator(), row, cx)
     }
 
@@ -285,6 +337,30 @@ impl ChatListView {
                     this.close_popup(cx);
                     this.list.read(cx).set_muted(&chat, !muted, cx);
                 });
+            },
+        );
+        let menu = menu.action(
+            Icon::Clock,
+            format!(
+                "{} ›",
+                cx.tr(if row.snoozed_until.is_some() {
+                    "Snoozed"
+                } else {
+                    "Snooze chat"
+                })
+            ),
+            {
+                let (view, row) = (view.clone(), row.clone());
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        let at = match this.popup {
+                            Some(ChatPopup::Menu(_, at)) => at,
+                            _ => Point::default(),
+                        };
+                        this.popup = Some(ChatPopup::Snooze(row.id.clone(), at));
+                        cx.notify();
+                    });
+                }
             },
         );
         let through = self.let_through.contains(&row.id);
@@ -436,4 +512,26 @@ fn pin_limit(cx: &mut Context<ChatListView>) -> AlertDialog {
     )
     .description(cx.tr("Unpin another chat to pin this one."))
     .action(cx.tr("OK"), ButtonVariant::Primary, close)
+}
+
+/// Why a chat cannot be locked yet, and where the password is set.
+fn lock_password(cx: &mut Context<ChatListView>) -> AlertDialog {
+    let view = cx.weak_entity();
+    let close = {
+        let view = view.clone();
+        move |_: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, ChatListView::close_popup);
+        }
+    };
+    AlertDialog::new(cx.tr("Set a password first"), close.clone())
+        .description(cx.tr(
+            "Locked chats are guarded by natizap's password. Set one in Settings, under              Privacy, then lock this chat.",
+        ))
+        .action(cx.tr("Cancel"), ButtonVariant::Ghost, close)
+        .action(cx.tr("Open Settings"), ButtonVariant::Primary, move |_, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.close_popup(cx);
+                cx.emit(LockPasswordRequested);
+            });
+        })
 }

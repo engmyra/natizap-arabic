@@ -28,6 +28,7 @@ mod downloads;
 mod folder;
 mod gifs;
 mod held;
+mod jobs;
 mod members;
 mod older;
 use held::Held;
@@ -62,6 +63,8 @@ mod worker;
 pub use backlog::StoredStatus;
 pub(crate) use downloads::Download;
 use downloads::{Background, Failed, Running, Then};
+use jobs::Jobs;
+pub(crate) use jobs::{DownloadJob, DownloadState};
 pub(crate) use members::Mentionable;
 use prefs::ChatPrefs;
 pub(crate) use prefs::{AUTO_SIZE_LIMIT, AutoAge, AutoDownload, Backdrop, SpeechLanguage};
@@ -89,6 +92,8 @@ pub struct OpenChat {
     pub unread: u32,
     /// Notifications silenced.
     pub muted: bool,
+    /// Locked on this computer: it cannot be exported.
+    pub locked: bool,
 }
 
 /// This computer sent a message, so other views can reflect it right away.
@@ -208,6 +213,8 @@ pub struct MessageLog {
     /// Attachments whose download the user stopped: they wait to be asked
     /// for again instead of downloading in the background.
     stopped: HashSet<String>,
+    /// Every download job the Downloads page shows.
+    jobs: Jobs,
     /// What people are called, by address.
     names: Arc<HashMap<ChatId, PersonName>>,
     /// Every chat's automatic download rule, by address.
@@ -406,6 +413,7 @@ impl MessageLog {
             receiving: HashMap::new(),
             running: HashMap::new(),
             stopped: HashSet::new(),
+            jobs: Jobs::default(),
             names: Arc::default(),
             chat_rules: Arc::default(),
             archived_hold,
@@ -446,7 +454,7 @@ impl MessageLog {
             while connects.recv().await.is_ok() {
                 let reconnected = this.update(cx, |log, cx| {
                     log.refresh_own_phone(cx);
-                    log.retry_failed();
+                    log.retry_failed(cx);
                     log.schedule_online(cx);
                 });
                 if reconnected.is_err() {

@@ -30,6 +30,8 @@ pub struct ChatSettings {
     text: Entity<TextInput>,
     /// Where the auto-download age menu opened, while open.
     age_menu: Option<Point<Pixels>>,
+    /// Every scheduled message and reminder, to edit or cancel.
+    manager: Entity<crate::manager::Manager>,
 }
 
 impl std::fmt::Debug for ChatSettings {
@@ -47,6 +49,7 @@ impl ChatSettings {
     ) -> Self {
         cx.observe(&log, |_, _, cx| cx.notify()).detach();
         cx.observe(&hold, |_, _, cx| cx.notify()).detach();
+        let manager = cx.new(|cx| crate::manager::Manager::new(log.clone(), cx));
         let word = cx.new(|cx| TextInput::new("word", cx));
         let text = cx.new(|cx| TextInput::new("What it sends", cx));
         Self {
@@ -55,6 +58,7 @@ impl ChatSettings {
             word,
             text,
             age_menu: None,
+            manager,
         }
     }
 
@@ -474,6 +478,8 @@ impl Render for ChatSettings {
             ))
             .child(heading(cx.tr("Search"), theme))
             .child(self.photo_text(theme, cx))
+            .child(heading(cx.tr("Scheduled and reminders"), theme))
+            .child(self.manager.clone())
             .child(heading(cx.tr("Quick replies"), theme))
             .child(self.quick_replies(cx))
             .child(heading(cx.tr("Background"), theme))

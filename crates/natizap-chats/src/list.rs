@@ -62,6 +62,10 @@ pub struct ChatRow {
     /// Whether its files download on their own: `None` follows the
     /// account setting, `Some(true)` always, `Some(false)` never.
     pub auto_download: Option<bool>,
+    /// Snoozed on this computer until this Unix time, when it is.
+    pub snoozed_until: Option<i64>,
+    /// Locked on this computer, behind the app lock.
+    pub locked: bool,
 }
 
 impl ChatRow {
@@ -127,6 +131,8 @@ impl ChatRow {
             business: book.business(chat, aliases),
             disappearing: chat.disappearing.and_then(Disappearing::from_seconds),
             auto_download: chat.auto_download,
+            snoozed_until: chat.snoozed_until.filter(|until| *until > now),
+            locked: chat.locked,
         }
     }
 }
@@ -185,6 +191,7 @@ fn first_line(text: &str) -> &str {
 struct Snapshot {
     rows: Arc<[ChatRow]>,
     archived: Arc<[ChatRow]>,
+    snoozed: Arc<[ChatRow]>,
     locked: Arc<[ChatRow]>,
     names: Arc<HashMap<ChatId, PersonName>>,
 }
@@ -194,6 +201,8 @@ pub(crate) enum Input {
     Event(Arc<Event>),
     Open(Option<ChatId>),
     Change(ChatChange),
+    /// The clock moved: snoozed chats may have woken, mutes run out.
+    Tick,
 }
 
 /// The user's chats, kept in sync with WhatsApp and cached on disk.
@@ -216,7 +225,7 @@ pub struct ChatList {
     /// Everyone this account blocked, by every address they go by.
     pub(crate) blocked: HashSet<ChatId>,
     inputs: async_channel::Sender<Input>,
-    _tasks: [Task<()>; 5],
+    _tasks: [Task<()>; 6],
 }
 
 impl ChatList {
@@ -263,6 +272,19 @@ impl ChatList {
                 }
             }
         });
+        // Snoozes end by the clock alone: look again every few seconds
+        // so a woken chat comes back on its own.
+        let tick_tx = inputs_tx.clone();
+        let tick = cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(15))
+                    .await;
+                if tick_tx.send(Input::Tick).await.is_err() {
+                    break;
+                }
+            }
+        });
         let typing = Self::follow_typing(protocol, cx);
         let blocks = Self::follow_connections(protocol, cx);
         Self {
@@ -274,7 +296,7 @@ impl ChatList {
             typing: Typing::default(),
             blocked: HashSet::new(),
             inputs: inputs_tx,
-            _tasks: [forward, sync, apply, typing, blocks],
+            _tasks: [forward, sync, apply, typing, blocks, tick],
         }
     }
 
@@ -296,6 +318,7 @@ impl ChatList {
         self.rows()
             .iter()
             .chain(self.archived().iter())
+            .chain(self.snoozed().iter())
             .chain(self.locked().iter())
             .flat_map(|row| {
                 row.addresses
@@ -327,6 +350,13 @@ impl ChatList {
         &self.snapshot.locked
     }
 
+    /// Chats snoozed on this computer, in display order: left out of
+    /// [`ChatList::rows`], and silent until they wake.
+    #[must_use]
+    pub fn snoozed(&self) -> &Arc<[ChatRow]> {
+        &self.snapshot.snoozed
+    }
+
     /// Every address the locked chats go by, to keep what they hold out
     /// of sight elsewhere.
     #[must_use]
@@ -347,6 +377,7 @@ impl ChatList {
             .rows
             .iter()
             .chain(snapshot.archived.iter())
+            .chain(snapshot.snoozed.iter())
             .chain(snapshot.locked.iter())
             .filter(|row| {
                 chats.contains(&row.id) || row.addresses.iter().any(|id| chats.contains(id))
@@ -366,6 +397,13 @@ impl ChatList {
     /// computer: `None` follows the account setting.
     pub fn set_auto_download(&self, row: &ChatRow, on: Option<bool>) {
         self.send(Input::Change(ChatChange::AutoDownload(row.id.clone(), on)));
+    }
+
+    /// Snoozes `row`'s chat on this computer until `until` (Unix
+    /// seconds), or wakes it. Only here: the account's other devices
+    /// keep their own.
+    pub fn set_snoozed(&self, row: &ChatRow, until: Option<i64>) {
+        self.send(Input::Change(ChatChange::Snoozed(row.id.clone(), until)));
     }
 
     /// Unlocks every locked chat, for when the app lock goes and nothing
@@ -586,6 +624,7 @@ fn handle(book: &mut ChatBook, store: &mut ChatStore, input: Input) {
         }
         Input::Open(id) => book.set_open(id.as_ref()),
         Input::Change(change) => book.apply(change),
+        Input::Tick => {}
     }
 }
 
@@ -614,8 +653,9 @@ fn snapshot(book: &ChatBook, names: &Arc<HashMap<ChatId, PersonName>>) -> Snapsh
             .collect()
     };
     Snapshot {
-        rows: rows(book.listed()),
+        rows: rows(book.listed(now)),
         archived: rows(book.archived()),
+        snoozed: rows(book.snoozed(now)),
         locked: rows(book.locked()),
         names: names.clone(),
     }

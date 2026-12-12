@@ -129,7 +129,9 @@ answers with `MessageLog::forget`, closing the chat if it was open. Photos and v
 conversation's carousel; when it lands on a video, `ConversationView` emits
 `PlayRequested`, which the binary answers with a `PlayerView` handed back
 through `ConversationView::show_player`. Voice notes and audio files play
-inside their bubble; both players share `natizap-playback`. `MessageLog`
+inside their bubble; both players share `natizap-playback`. A double click on a message's body or thumbnail replies to it, as its
+Reply action does; links keep their own clicks, and a thumbnail's
+single click waits a beat to tell the two apart. `MessageLog`
 also emits `ForwardRequested`, which the binary answers with the chats'
 `ChatPicker`, handing the chosen chats back to `MessageLog::forward`. The
 conversation emits `ProfileRequested` from its header, which the binary
@@ -154,7 +156,9 @@ chat's last lines and a field, whose `QuickReplySent` it sends through
 `MessageLog::send_to` and reads the chat (a desktop notification cannot
 hold a text field everywhere; GNOME shows none). A message's menu sets a reminder of it,
 kept in `messages.db`; `MessageLog` emits `ReminderDue` when it comes,
-which the binary hands to the same account's `Notifier::remind`. The
+which the binary hands to the same account's `Notifier::remind`. Scheduled messages and
+reminders repeat daily, weekly or monthly when asked, skipping missed
+occurrences, and the chat settings list them all to edit or cancel. The
 chat list emits `QueryChanged` as its search field is typed in; the binary
 hands it the messages' `MessageSearch` through
 `ChatListView::set_message_results`, passes the query on, and answers its
@@ -163,7 +167,9 @@ binary draws the navigation rail (`natizap-ui`'s `Rail`) itself: its
 Settings button opens `natizap-ui`'s `SettingsWindow`, a sidebar of
 categories whose pages each feature brings: the themes' `ThemeSettings`,
 the notifications' `NotificationSettings` and `FocusSettings`, the messages'
-`ChatSettings`, the calls' `CallSettings`, the accounts'
+`ChatSettings` and `DownloadSettings` (the download queue: active, queued,
+paused and failed attachments, pausing stops one and resuming restarts
+the file, as WhatsApp serves whole files only), the calls' `CallSettings`, the accounts'
 `AccountSettings`, the agents' `AgentSettings`, the backups'
 `BackupSettings` and the lock's `LockSettings`, and
 your avatar opens the contacts' `OwnProfile` in place of the chat list,
@@ -291,13 +297,22 @@ once with Ctrl+Alt+L. While it is locked the binary draws only its
 `LockScreen` (a call still rings over it) and tells every account's
 `Notifier` to post nothing but "New message" (`Notifier::set_private`).
 A chat locked from its menu (`ChatList::set_locked`, on this computer
-only) leaves the list for the Locked chats folder; opening it emits
+only; Lock chat is always offered, and with no password set it says
+one must be set first and opens the settings' Privacy page) leaves
+the list for the Locked chats folder; opening it emits
 `LockedChatsRequested`, which the binary answers with a `LockScreen`
 asking the password before `ChatListView::show_locked`. The binary keeps
 the locked chats out of message search and of notifications
 (`Notifier::set_hidden`), closes them when natizap locks, and unlocks
 them all once no password is set. It is a privacy screen, not
 encryption: the stores stay as they were.
+A chat snoozed from its menu (`ChatList::set_snoozed`, on this computer
+only) leaves the list for the Snoozed folder and stays silent until it
+wakes on its own; the lock outranks a snooze and an archived chat stays
+archived. Exporting a chat asks its format (text, page, both, or one
+zip with the attachments), whether attachments go too and how far back;
+only what is on this computer goes, and a locked chat cannot be
+exported.
 
 The notifications' `Focus` is Do Not Disturb: turned on by hand for a
 while (Ctrl+Alt+D, or its settings page) or by a weekly schedule. While

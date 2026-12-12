@@ -19,8 +19,10 @@ impl ConversationView {
         if text.is_empty() {
             return;
         }
-        self.log
-            .update(cx, |log, cx| log.schedule(self.pane, text, at, cx));
+        let repeat = self.later_repeat;
+        self.log.update(cx, |log, cx| {
+            log.schedule(self.pane, text, at, repeat, cx);
+        });
         self.composer
             .update(cx, |composer, cx| composer.clear(window, cx));
         cx.notify();
@@ -71,10 +73,27 @@ impl ConversationView {
                 });
             }
         };
+        let chosen = self.later_repeat;
+        let pick = {
+            let view = view.clone();
+            move |repeat, _: &mut Window, cx: &mut gpui::App| {
+                let _ = view.update(cx, |this, cx| {
+                    this.later_repeat = repeat;
+                    cx.notify();
+                });
+            }
+        };
         Some(
             AlertDialog::new(cx.tr("Send later"), close.clone())
                 .description(cx.tr("Pick a day and time on the calendar."))
-                .body(picker)
+                .body(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(picker)
+                        .child(crate::manager::repeat_selector(chosen, cx, pick)),
+                )
                 .action(cx.tr("Cancel"), ButtonVariant::Ghost, close)
                 .action(
                     cx.tr("Send then"),
@@ -100,12 +119,19 @@ impl ConversationView {
     /// The messages waiting to go to the open chat, above the composer.
     pub(super) fn scheduled_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         let theme = *cx.theme();
-        let rows: Vec<(String, String, i64)> = self
+        let rows: Vec<(String, String, i64, Option<crate::repeat::Repeat>)> = self
             .log
             .read(cx)
             .scheduled_here(self.pane)
             .into_iter()
-            .map(|scheduled| (scheduled.id.clone(), scheduled.text.clone(), scheduled.at))
+            .map(|scheduled| {
+                (
+                    scheduled.id.clone(),
+                    scheduled.text.clone(),
+                    scheduled.at,
+                    scheduled.repeat,
+                )
+            })
             .collect();
         if rows.is_empty() {
             return None;
@@ -115,7 +141,7 @@ impl ConversationView {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .children(rows.into_iter().map(|(id, text, at)| {
+                .children(rows.into_iter().map(|(id, text, at, repeat)| {
                     let cancel = id.clone();
                     div()
                         .flex()
@@ -140,7 +166,12 @@ impl ConversationView {
                                 .min_w_0()
                                 .truncate()
                                 .text_color(rgb(theme.muted))
-                                .child(text),
+                                .child(match repeat {
+                                    Some(repeat) => {
+                                        format!("{text} · {}", cx.tr(repeat.label()))
+                                    }
+                                    None => text,
+                                }),
                         )
                         .child(
                             div()

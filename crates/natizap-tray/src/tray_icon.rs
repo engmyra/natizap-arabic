@@ -66,6 +66,11 @@ fn build(
     }));
     let icon = tray_icon::Icon::from_rgba(rgba, SIDE, SIDE).map_err(|error| unavailable(&error))?;
     TrayIconBuilder::new()
+        // A fixed GUID, so Windows remembers the icon's place
+        // and its show/hide choice across runs and updates. Never
+        // change it: a new GUID is a new icon to Windows, and the
+        // user's pinning starts over.
+        .with_guid(0x6e61_7469_7a61_7000_0000_0000_0000_0001)
         .with_icon(icon)
         .with_tooltip("natizap")
         .with_menu(Box::new(menu))

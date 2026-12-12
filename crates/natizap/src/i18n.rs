@@ -35,6 +35,7 @@ const CATALOGS: &[Catalog] = &[
 /// with no chat open and the shortcuts it declares.
 const PT_BR: Catalog = &[
     ("Chats", "Conversas"),
+    ("Downloads", "Downloads"),
     ("Status", "Status"),
     ("Status · new updates", "Status · novas atualizações"),
     ("Calls", "Chamadas"),

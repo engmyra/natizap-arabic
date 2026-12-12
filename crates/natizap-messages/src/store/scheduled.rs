@@ -4,6 +4,7 @@ use natizap_protocol::ChatId;
 use rusqlite::params;
 
 use super::MessageStore;
+use crate::repeat::Repeat;
 
 /// A text to send to a chat at a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub(crate) struct Scheduled {
     pub(crate) text: String,
     /// When to send it, in Unix seconds.
     pub(crate) at: i64,
+    /// How often it comes round again, when it does.
+    pub(crate) repeat: Option<Repeat>,
 }
 
 impl MessageStore {
@@ -20,13 +23,14 @@ impl MessageStore {
     pub(crate) fn schedule(&self, scheduled: &Scheduled) -> rusqlite::Result<()> {
         self.connection
             .prepare_cached(
-                "INSERT OR REPLACE INTO scheduled (id, chat, text, at) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT OR REPLACE INTO scheduled (id, chat, text, at, repeat) VALUES (?1, ?2, ?3, ?4, ?5)",
             )?
             .execute(params![
                 scheduled.id,
                 scheduled.chat.as_str(),
                 scheduled.text,
-                scheduled.at
+                scheduled.at,
+                scheduled.repeat.map(Repeat::code)
             ])
             .map(drop)
     }
@@ -42,13 +46,17 @@ impl MessageStore {
     /// Every message waiting to go out, soonest first.
     pub(crate) fn all_scheduled(&self) -> rusqlite::Result<Vec<Scheduled>> {
         self.connection
-            .prepare_cached("SELECT id, chat, text, at FROM scheduled ORDER BY at")?
+            .prepare_cached("SELECT id, chat, text, at, repeat FROM scheduled ORDER BY at")?
             .query_map([], |row| {
                 Ok(Scheduled {
                     id: row.get(0)?,
                     chat: ChatId::new(&row.get::<_, String>(1)?),
                     text: row.get(2)?,
                     at: row.get(3)?,
+                    repeat: row
+                        .get::<_, Option<String>>(4)?
+                        .as_deref()
+                        .and_then(Repeat::from_code),
                 })
             })?
             .collect()
@@ -65,6 +73,7 @@ mod tests {
             chat: ChatId::new("1@s.whatsapp.net"),
             text: "good morning".into(),
             at,
+            repeat: None,
         }
     }
 

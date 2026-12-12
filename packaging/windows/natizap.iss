@@ -47,8 +47,8 @@ Source: "natizap.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Icons]
-Name: "{autoprograms}\natizap"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"
-Name: "{autodesktop}\natizap"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"; Tasks: desktopicon
+Name: "{autoprograms}\natizap"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"; AppUserModelID: "natizap"
+Name: "{autodesktop}\natizap"; Filename: "{app}\natizap.exe"; IconFilename: "{app}\natizap.ico"; AppUserModelID: "natizap"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

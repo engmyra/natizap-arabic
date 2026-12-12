@@ -147,6 +147,18 @@ impl TextInput {
         }
     }
 
+    /// Replaces the whole text, leaving the caret after it: for a field
+    /// opened on a value that already exists, such as a name being
+    /// edited.
+    pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.content = SharedString::from(text.to_owned());
+        self.selected_range = text.len()..text.len();
+        self.selection_reversed = false;
+        self.marked_range = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
     /// Empties the field.
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.content = SharedString::default();

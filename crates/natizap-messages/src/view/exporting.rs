@@ -1,19 +1,229 @@
-//! Writing the open chat out to a folder the user picks.
+//! Writing the open chat out: a dialog asks the format, whether the
+//! attachments go too and how far back, then a folder is picked and
+//! the export written there.
 
-use gpui::{Context, PathPromptOptions};
+use chrono::{Duration, Local};
+use gpui::prelude::*;
+use gpui::{Context, Entity, PathPromptOptions, Window, div, px, rgb};
 use natizap_protocol::ContentKind;
-use natizap_ui::Tr as _;
 use natizap_ui::theme::ActiveTheme as _;
+use natizap_ui::{AlertDialog, Button, ButtonVariant, DateTimePicker, Switch, Tr as _};
 
 use super::ConversationView;
-use crate::export::Words;
+use crate::export::{ExportFormat, ExportOptions, Words};
+
+/// How far back an export reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Range {
+    All,
+    Last30Days,
+    Custom,
+}
+
+/// The export dialog's choices, while it is open.
+#[derive(Debug)]
+pub(super) struct Exporting {
+    format: ExportFormat,
+    include_media: bool,
+    range: Range,
+    /// The custom range's ends, picked on calendars.
+    from: Entity<DateTimePicker>,
+    to: Entity<DateTimePicker>,
+}
 
 impl ConversationView {
-    /// Asks for a folder, writes the open chat there, then shows the page
-    /// written in the system's file manager.
+    /// Opens the export dialog for the open chat.
     pub(super) fn export_chat(&mut self, cx: &mut Context<Self>) {
+        if self.log.read(cx).open_chat(self.pane).is_none() {
+            return;
+        }
+        let month_ago = Local::now() - Duration::days(30);
+        self.exporting = Some(Exporting {
+            format: ExportFormat::Both,
+            include_media: true,
+            range: Range::All,
+            from: cx.new(|_| DateTimePicker::new(month_ago.naive_local())),
+            to: cx.new(|_| DateTimePicker::new(Local::now().naive_local())),
+        });
+        cx.notify();
+    }
+
+    /// The export dialog, while open.
+    pub(super) fn export_dialog(&self, cx: &mut Context<Self>) -> Option<AlertDialog> {
+        let exporting = self.exporting.as_ref()?;
+        let chat = self.log.read(cx).open_chat(self.pane)?;
+        let theme = *cx.theme();
+        let view = cx.weak_entity();
+        let close = {
+            let view = view.clone();
+            move |_: &mut Window, cx: &mut gpui::App| {
+                let _ = view.update(cx, |this, cx| {
+                    this.exporting = None;
+                    cx.notify();
+                });
+            }
+        };
+        if chat.locked {
+            return Some(
+                AlertDialog::new(cx.tr("Export chat"), close.clone())
+                    .description(cx.tr(
+                        "This chat is locked on this computer, so it cannot be exported. \
+                         Unlock it first.",
+                    ))
+                    .action(cx.tr("OK"), ButtonVariant::Primary, close),
+            );
+        }
+        let choice = |label: &'static str, chosen: bool, pick: fn(&mut Exporting)| {
+            let view = view.clone();
+            Button::new(label)
+                .label(cx.tr(label))
+                .variant(ButtonVariant::Ghost)
+                .selected(chosen)
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if let Some(exporting) = &mut this.exporting {
+                            pick(exporting);
+                        }
+                        cx.notify();
+                    });
+                })
+        };
+        let formats = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .child(choice(
+                "Text",
+                exporting.format == ExportFormat::Text,
+                |e| {
+                    e.format = ExportFormat::Text;
+                },
+            ))
+            .child(choice(
+                "Page",
+                exporting.format == ExportFormat::Page,
+                |e| {
+                    e.format = ExportFormat::Page;
+                },
+            ))
+            .child(choice(
+                "Both",
+                exporting.format == ExportFormat::Both,
+                |e| {
+                    e.format = ExportFormat::Both;
+                },
+            ))
+            .child(choice(
+                "ZIP with attachments",
+                exporting.format == ExportFormat::Zip,
+                |e| e.format = ExportFormat::Zip,
+            ));
+        let ranges = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .child(choice("All messages", exporting.range == Range::All, |e| {
+                e.range = Range::All;
+            }))
+            .child(choice(
+                "Last 30 days",
+                exporting.range == Range::Last30Days,
+                |e| e.range = Range::Last30Days,
+            ))
+            .child(choice(
+                "Custom range",
+                exporting.range == Range::Custom,
+                |e| e.range = Range::Custom,
+            ));
+        let media = {
+            let view = view.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().flex_1().child(cx.tr("Include attachments")))
+                .child(
+                    Switch::new("export-media", exporting.include_media).on_toggle(
+                        move |on, _, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                if let Some(exporting) = &mut this.exporting {
+                                    exporting.include_media = on;
+                                }
+                                cx.notify();
+                            });
+                        },
+                    ),
+                )
+        };
+        let label = |text: &'static str| {
+            div()
+                .text_size(px(12.5))
+                .text_color(rgb(theme.muted))
+                .child(cx.tr(text))
+        };
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(label("Format"))
+            .child(formats)
+            .child(media)
+            .child(label("Messages"))
+            .child(ranges);
+        if exporting.range == Range::Custom {
+            body = body
+                .child(label("From"))
+                .child(exporting.from.clone())
+                .child(label("To"))
+                .child(exporting.to.clone());
+        }
+        Some(
+            AlertDialog::new(cx.tr("Export chat"), close.clone())
+                .body(body)
+                .description(cx.tr(
+                    "Only what natizap has here is exported: history that never synced \
+                     to this computer and attachments not downloaded yet are left out.",
+                ))
+                .action(cx.tr("Cancel"), ButtonVariant::Ghost, close)
+                .action(cx.tr("Export…"), ButtonVariant::Primary, move |_, cx| {
+                    let _ = view.update(cx, |this, cx| this.run_export(cx));
+                }),
+        )
+    }
+
+    /// Asks for a folder, writes the open chat there as the dialog
+    /// chose, then shows what was written in the file manager.
+    fn run_export(&mut self, cx: &mut Context<Self>) {
+        let Some(exporting) = self.exporting.take() else {
+            return;
+        };
         let Some(chat) = self.log.read(cx).open_chat(self.pane).cloned() else {
             return;
+        };
+        if chat.locked {
+            cx.notify();
+            return;
+        }
+        let now = Local::now().timestamp();
+        let (from, to) = match exporting.range {
+            Range::All => (None, None),
+            Range::Last30Days => (Some(now - 30 * 24 * 3600), None),
+            Range::Custom => {
+                let from = exporting.from.read(cx).timestamp();
+                let to = exporting.to.read(cx).timestamp();
+                // Picked backwards, the ends swap rather than export
+                // nothing.
+                match (from, to) {
+                    (Some(from), Some(to)) if from > to => (Some(to), Some(from)),
+                    ends => ends,
+                }
+            }
+        };
+        let options = ExportOptions {
+            format: exporting.format,
+            include_media: exporting.include_media,
+            from,
+            to,
         };
         let words = Words {
             you: cx.tr("You"),
@@ -25,6 +235,7 @@ impl ConversationView {
             attached: cx.tr("file attached"),
         };
         let theme = *cx.theme();
+        cx.notify();
         let picking = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -41,7 +252,9 @@ impl ConversationView {
                 }
             };
             let Ok(writing) = this.update(cx, |this, cx| {
-                this.log.read(cx).export(&chat, into, words, theme, cx)
+                this.log
+                    .read(cx)
+                    .export(&chat, into, words, theme, options, cx)
             }) else {
                 return;
             };

@@ -13,6 +13,56 @@ use crate::media_browser::{
 use crate::overview::MediaTile;
 
 impl ConversationView {
+    /// A thumbnail in a bubble was clicked: open it, unless a second
+    /// click follows at once, which replies to its message instead
+    /// (the bubble's double-click handler cancels this). The short
+    /// wait is what tells the two apart.
+    pub(crate) fn open_thumbnail(&mut self, media: &MediaView, cx: &mut Context<Self>) {
+        if let Some((_, pending)) = &self.pending_thumbnail {
+            if pending.fetch.message_id == media.fetch.message_id {
+                // The second click of a double click: the reply is
+                // already set, and nothing opens.
+                self.pending_thumbnail = None;
+                self.thumbnail_generation += 1;
+                return;
+            }
+            // A different thumbnail: the first click was single.
+            let (_, pending) = self.pending_thumbnail.take().expect("checked above");
+            self.open_thumbnail_now(&pending, cx);
+        }
+        self.thumbnail_generation += 1;
+        let generation = self.thumbnail_generation;
+        self.pending_thumbnail = Some((generation, media.clone()));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(260))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some((waiting, media)) = this.pending_thumbnail.take()
+                    && waiting == generation
+                {
+                    this.open_thumbnail_now(&media, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Gives up opening a clicked thumbnail: a double click replied
+    /// to its message instead.
+    pub(crate) fn cancel_thumbnail(&mut self) {
+        self.pending_thumbnail = None;
+        self.thumbnail_generation += 1;
+    }
+
+    fn open_thumbnail_now(&mut self, media: &MediaView, cx: &mut Context<Self>) {
+        if matches!(media.fetch.kind, ContentKind::Photo | ContentKind::Sticker) {
+            self.view_picture(media, cx);
+        } else {
+            self.open_media(media, cx);
+        }
+    }
+
     /// Shows a photo in the carousel, or a sticker large, downloading it
     /// if only its preview is here.
     pub(crate) fn view_picture(&mut self, media: &MediaView, cx: &mut Context<Self>) {

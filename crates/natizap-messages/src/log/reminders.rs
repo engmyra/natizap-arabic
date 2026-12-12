@@ -9,6 +9,7 @@ use gpui::Context;
 use natizap_protocol::ChatId;
 
 use super::{Aside, Input, MessageLog, Pane};
+use crate::repeat::Repeat;
 use crate::store::Reminder;
 
 /// A reminder came due: the user asked to be told of a message now.
@@ -60,9 +61,27 @@ impl MessageLog {
             .into_iter()
             .partition(|reminder| reminder.at <= now);
         self.reminders.waiting = waiting;
+        for reminder in &due {
+            // A repeating reminder is kept for its next time, skipping
+            // any missed while natizap was away.
+            match reminder.repeat {
+                Some(repeat) => {
+                    let mut next = reminder.clone();
+                    next.at = repeat.next_after(reminder.at, now);
+                    self.send_input(Input::Aside(Aside::Remind(next.clone())));
+                    let at = self
+                        .reminders
+                        .waiting
+                        .partition_point(|waiting| waiting.at <= next.at);
+                    self.reminders.waiting.insert(at, next);
+                }
+                None => {
+                    self.send_input(Input::Aside(Aside::Unremind(reminder.message_id.clone())));
+                }
+            }
+        }
         self.reminders.reindex();
         for reminder in due {
-            self.send_input(Input::Aside(Aside::Unremind(reminder.message_id)));
             cx.emit(ReminderDue {
                 chat: reminder.chat,
                 summary: reminder.summary,
@@ -80,6 +99,7 @@ impl MessageLog {
         message_id: String,
         summary: String,
         at: i64,
+        repeat: Option<Repeat>,
         cx: &mut Context<Self>,
     ) {
         let Some(chat) = self.open_chat(pane).map(|open| open.id.clone()) else {
@@ -93,6 +113,7 @@ impl MessageLog {
             chat,
             summary,
             at,
+            repeat,
         };
         self.send_input(Input::Aside(Aside::Remind(reminder.clone())));
         let at = self
@@ -111,6 +132,44 @@ impl MessageLog {
             .retain(|reminder| reminder.message_id != message_id);
         self.reminders.reindex();
         self.send_input(Input::Aside(Aside::Unremind(message_id.to_owned())));
+        cx.notify();
+    }
+
+    /// Every reminder waiting, soonest first, in every chat.
+    pub(crate) fn all_reminders(&self) -> &[Reminder] {
+        &self.reminders.waiting
+    }
+
+    /// Changes the reminder of message `message_id`: when it rings and
+    /// how often it repeats.
+    pub(crate) fn edit_reminder(
+        &mut self,
+        message_id: &str,
+        at: i64,
+        repeat: Option<Repeat>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut reminder) = self
+            .reminders
+            .waiting
+            .iter()
+            .find(|reminder| reminder.message_id == message_id)
+            .cloned()
+        else {
+            return;
+        };
+        reminder.at = at;
+        reminder.repeat = repeat;
+        self.reminders
+            .waiting
+            .retain(|waiting| waiting.message_id != message_id);
+        self.send_input(Input::Aside(Aside::Remind(reminder.clone())));
+        let at = self
+            .reminders
+            .waiting
+            .partition_point(|waiting| waiting.at <= reminder.at);
+        self.reminders.waiting.insert(at, reminder);
+        self.reminders.reindex();
         cx.notify();
     }
 

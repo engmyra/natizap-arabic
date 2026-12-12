@@ -26,6 +26,7 @@ pub(in crate::root) fn open_chat(row: &ChatRow) -> OpenChat {
         title: row.title.clone(),
         unread: row.unread,
         muted: row.muted,
+        locked: row.locked,
     }
 }
 

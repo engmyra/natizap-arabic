@@ -2,7 +2,7 @@
 //! description and site, opening the link on a click.
 
 use gpui::prelude::*;
-use gpui::{App, Div, FontWeight, ObjectFit, SharedString, div, img, px, rgb};
+use gpui::{App, Div, FontWeight, MouseButton, ObjectFit, SharedString, div, img, px, rgb};
 use natizap_ui::is_right_to_left;
 use natizap_ui::theme::Theme;
 
@@ -25,6 +25,9 @@ pub(super) fn link_card(id: &str, link: &LinkCard, theme: Theme) -> impl IntoEle
         .bg(rgb(theme.deep))
         .cursor_pointer()
         .hover(|card| card.opacity(0.88))
+        // The link's own clicks: a double click here opens it, it
+        // does not reply to the message.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx: &mut App| cx.open_url(&url))
         .children(link.picture.clone().map(|picture| {
             img(picture)

@@ -11,6 +11,7 @@ use gpui::{AppContext as _, Context, Task};
 use super::Pane;
 use super::backlog::read;
 use super::{Aside, Input, MessageLog};
+use crate::repeat::Repeat;
 use crate::store::{MessageStore, Scheduled};
 
 /// How often due messages are looked for: close enough to the minute
@@ -78,7 +79,23 @@ impl MessageLog {
             .partition(|scheduled| scheduled.at <= now);
         self.schedule.waiting = waiting;
         for scheduled in due {
-            self.send_input(Input::Aside(Aside::Unschedule(scheduled.id)));
+            // A repeating message is kept for its next time, skipping
+            // any missed while natizap was away or offline.
+            match scheduled.repeat {
+                Some(repeat) => {
+                    let mut next = scheduled.clone();
+                    next.at = repeat.next_after(scheduled.at, now);
+                    self.send_input(Input::Aside(Aside::Schedule(next.clone())));
+                    let at = self
+                        .schedule
+                        .waiting
+                        .partition_point(|waiting| waiting.at <= next.at);
+                    self.schedule.waiting.insert(at, next);
+                }
+                None => {
+                    self.send_input(Input::Aside(Aside::Unschedule(scheduled.id.clone())));
+                }
+            }
             let sending = self.send_to(scheduled.chat, scheduled.text, cx);
             cx.background_spawn(async move {
                 if let Err(error) = sending.await {
@@ -90,8 +107,16 @@ impl MessageLog {
         cx.notify();
     }
 
-    /// Sends `text` to the open chat at `at`, in Unix seconds.
-    pub(crate) fn schedule(&mut self, pane: Pane, text: String, at: i64, cx: &mut Context<Self>) {
+    /// Sends `text` to the open chat at `at`, in Unix seconds, and
+    /// again as `repeat` says.
+    pub(crate) fn schedule(
+        &mut self,
+        pane: Pane,
+        text: String,
+        at: i64,
+        repeat: Option<Repeat>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(chat) = self.open_chat(pane).map(|open| open.id.clone()) else {
             return;
         };
@@ -100,6 +125,7 @@ impl MessageLog {
             chat,
             text,
             at,
+            repeat,
         };
         self.send_input(Input::Aside(Aside::Schedule(scheduled.clone())));
         let at = self
@@ -114,6 +140,43 @@ impl MessageLog {
     pub(crate) fn unschedule(&mut self, id: &str, cx: &mut Context<Self>) {
         self.schedule.waiting.retain(|scheduled| scheduled.id != id);
         self.send_input(Input::Aside(Aside::Unschedule(id.to_owned())));
+        cx.notify();
+    }
+
+    /// Every message waiting to go out, soonest first, in every chat.
+    pub(crate) fn all_scheduled(&self) -> &[Scheduled] {
+        &self.schedule.waiting
+    }
+
+    /// Changes the scheduled message `id`: its text, when it goes and
+    /// how often it repeats.
+    pub(crate) fn edit_scheduled(
+        &mut self,
+        id: &str,
+        text: String,
+        at: i64,
+        repeat: Option<Repeat>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut scheduled) = self
+            .schedule
+            .waiting
+            .iter()
+            .find(|scheduled| scheduled.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        scheduled.text = text;
+        scheduled.at = at;
+        scheduled.repeat = repeat;
+        self.schedule.waiting.retain(|waiting| waiting.id != id);
+        self.send_input(Input::Aside(Aside::Schedule(scheduled.clone())));
+        let at = self
+            .schedule
+            .waiting
+            .partition_point(|waiting| waiting.at <= scheduled.at);
+        self.schedule.waiting.insert(at, scheduled);
         cx.notify();
     }
 

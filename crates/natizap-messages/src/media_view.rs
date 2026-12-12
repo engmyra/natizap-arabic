@@ -77,7 +77,7 @@ fn attachment(
             .on_click({
                 let (media, view) = (media.clone(), view.clone());
                 move |_, _, cx| {
-                    let _ = view.update(cx, |view, cx| view.view_picture(&media, cx));
+                    let _ = view.update(cx, |view, cx| view.open_thumbnail(&media, cx));
                 }
             })
             .into_any_element(),
@@ -123,7 +123,7 @@ fn video(
         }))
         .id("media")
         .map(pressable)
-        .on_click(open(media, view))
+        .on_click(open_thumbnail(media, view))
         .into_any_element()
 }
 
@@ -173,7 +173,7 @@ fn gif(
         .when(!waiting, |frame| frame.child(gif_badge(theme)))
         .id("media")
         .map(pressable)
-        .on_click(open(media, view))
+        .on_click(open_thumbnail(media, view))
         .into_any_element()
 }
 
@@ -380,6 +380,18 @@ fn open(
     }
 }
 
+/// A video or GIF thumbnail's click: opens it, unless a second click
+/// makes it a double-click reply.
+fn open_thumbnail(
+    media: &MediaView,
+    view: &WeakEntity<ConversationView>,
+) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
+    let (media, view) = (media.clone(), view.clone());
+    move |_, _, cx| {
+        let _ = view.update(cx, |view, cx| view.open_thumbnail(&media, cx));
+    }
+}
+
 /// `media` showing it can be clicked: the hand, lit on hover, dimmed while
 /// pressed.
 fn pressable(media: Stateful<Div>) -> Stateful<Div> {
@@ -397,7 +409,7 @@ fn sticker(media: &MediaView, view: &WeakEntity<ConversationView>, theme: Theme)
         .id("media")
         .map(pressable)
         .on_click(move |_, _, cx| {
-            let _ = view.update(cx, |view, cx| view.view_picture(&media, cx));
+            let _ = view.update(cx, |view, cx| view.open_thumbnail(&media, cx));
         })
         .into_any_element()
 }

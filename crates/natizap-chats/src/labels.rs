@@ -105,19 +105,70 @@ impl Labels {
         self.assigned.retain(|_, names| !names.is_empty());
     }
 
-    /// Puts `name` on `chat`, or takes it off; returns whether the chat
-    /// carries it now.
-    pub(crate) fn toggle(&mut self, chat: &ChatId, name: &str) -> bool {
-        let names = self.assigned.entry(chat.clone()).or_default();
-        if names.remove(name) {
-            if names.is_empty() {
-                self.assigned.remove(chat);
+    /// Renames the label called `old` to `new`, wearing `color` from
+    /// now on, and moves every assignment with it; `false` when `new`
+    /// is empty, holds a tab, or another label has it already.
+    pub(crate) fn rename(&mut self, old: &str, new: &str, color: &'static str) -> bool {
+        let new = new.trim();
+        if new.is_empty()
+            || new.contains('\t')
+            || (new != old && self.all.iter().any(|label| label.name == new))
+        {
+            return false;
+        }
+        let Some(label) = self.all.iter_mut().find(|label| label.name == old) else {
+            return false;
+        };
+        label.name = new.to_owned();
+        label.color = color;
+        if new != old {
+            for names in self.assigned.values_mut() {
+                if names.remove(old) {
+                    names.insert(new.to_owned());
+                }
             }
+        }
+        true
+    }
+
+    /// Puts the label called `name` on `chat`.
+    pub(crate) fn assign(&mut self, chat: &ChatId, name: &str) {
+        self.assigned
+            .entry(chat.clone())
+            .or_default()
+            .insert(name.to_owned());
+    }
+
+    /// Puts `name` on the chat `id` goes by, or takes it off every
+    /// address it goes by: an assignment made under an old address
+    /// (a phone number since replaced by a lid, say) still counts as
+    /// carried, and taking the label off must clear that one too, or
+    /// the tick would never go. Returns whether the chat carries it now.
+    pub(crate) fn toggle(&mut self, addresses: &[ChatId], id: &ChatId, name: &str) -> bool {
+        if self.carries(addresses, name) || self.carries(std::slice::from_ref(id), name) {
+            for chat in addresses.iter().chain([id]) {
+                if let Some(names) = self.assigned.get_mut(chat) {
+                    names.remove(name);
+                }
+            }
+            self.assigned.retain(|_, names| !names.is_empty());
             false
         } else {
-            names.insert(name.to_owned());
+            self.assign(id, name);
             true
         }
+    }
+
+    /// The labels the chat `id` goes by carries, under any of its
+    /// `addresses`, in the order the labels were made.
+    pub(crate) fn carried(&self, addresses: &[ChatId], id: &ChatId) -> Vec<&Label> {
+        self.all
+            .iter()
+            .filter(|label| {
+                self.carries(addresses, &label.name)
+                    || self.carries(std::slice::from_ref(id), &label.name)
+            })
+            .collect()
     }
 
     /// Whether any of `addresses` carries the label called `name`.
@@ -136,4 +187,45 @@ fn color_key(color: &str) -> &'static str {
         .iter()
         .find(|(key, _)| *key == color)
         .map_or(LABEL_COLORS[0].0, |(key, _)| key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat(id: &str) -> ChatId {
+        ChatId::new(id)
+    }
+
+    #[test]
+    fn renaming_moves_every_assignment_and_refuses_a_taken_name() {
+        let mut labels = Labels::default();
+        assert!(labels.add("VIP", LABEL_COLORS[0].0));
+        assert!(labels.add("Work", LABEL_COLORS[1].0));
+        labels.assign(&chat("1@s.whatsapp.net"), "VIP");
+        assert!(!labels.rename("VIP", "Work", LABEL_COLORS[2].0));
+        assert!(!labels.rename("VIP", "  ", LABEL_COLORS[2].0));
+        assert!(labels.rename("VIP", "Family", LABEL_COLORS[2].0));
+        assert!(labels.carries(&[chat("1@s.whatsapp.net")], "Family"));
+        assert!(!labels.carries(&[chat("1@s.whatsapp.net")], "VIP"));
+        assert_eq!(labels.all[0].color, LABEL_COLORS[2].0);
+        // Keeping the name while only the color changes is allowed.
+        assert!(labels.rename("Family", "Family", LABEL_COLORS[3].0));
+        assert_eq!(labels.all[0].color, LABEL_COLORS[3].0);
+    }
+
+    #[test]
+    fn toggling_off_clears_an_assignment_under_an_old_address() {
+        let mut labels = Labels::default();
+        assert!(labels.add("VIP", LABEL_COLORS[0].0));
+        let (old, id) = (chat("1@s.whatsapp.net"), chat("2@lid"));
+        labels.assign(&old, "VIP");
+        // Carried under the old address: the toggle takes it off there
+        // instead of adding it again under the id.
+        assert!(!labels.toggle(std::slice::from_ref(&old), &id, "VIP"));
+        assert!(labels.carried(std::slice::from_ref(&old), &id).is_empty());
+        // And putting it on files it under the id.
+        assert!(labels.toggle(std::slice::from_ref(&old), &id, "VIP"));
+        assert!(labels.carries(std::slice::from_ref(&id), "VIP"));
+    }
 }

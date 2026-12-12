@@ -24,13 +24,15 @@ mod labels;
 mod menu;
 mod row;
 mod searching;
+mod snooze;
 mod stepping;
 
 pub use dragging::DraggedChat;
 pub use folders::LockedChatsRequested;
-use folders::{ARCHIVE_ABOUT, Folder, LOCKED_ABOUT, folder_header};
+use folders::{ARCHIVE_ABOUT, Folder, LOCKED_ABOUT, SNOOZED_ABOUT, folder_header};
+use labels::{LabelForm, dot_color};
 use menu::ChatPopup;
-pub use menu::{ChatForgotten, EarlierRequested, LetThroughToggled};
+pub use menu::{ChatForgotten, EarlierRequested, LetThroughToggled, LockPasswordRequested};
 use row::{Line, chat_row, folded_row};
 pub use searching::QueryChanged;
 pub use stepping::{ChatAt, ChatStep, NextChat, NextUnreadChat, PreviousChat};
@@ -75,11 +77,16 @@ pub struct ChatListView {
     labels: crate::labels::Labels,
     /// The label whose chats alone show, when a pill is lit.
     active_label: Option<String>,
-    /// Making a label: the dialog, its name field and chosen color.
-    making_label: bool,
+    /// Making or editing a label: the dialog, its name field and
+    /// chosen color.
+    label_form: Option<LabelForm>,
+    /// The chat a label made from its menu goes on, when made that way.
+    label_for: Option<ChatId>,
     label_input: Entity<TextInput>,
     label_color: &'static str,
     label_bad: bool,
+    /// Picking when a snoozed chat wakes, and which chat.
+    snooze_picker: Option<(ChatId, Entity<natizap_ui::DateTimePicker>)>,
 }
 
 /// The user picked a chat in the list.
@@ -105,6 +112,7 @@ impl EventEmitter<QueryChanged> for ChatListView {}
 impl EventEmitter<ChatForgotten> for ChatListView {}
 impl EventEmitter<LetThroughToggled> for ChatListView {}
 impl EventEmitter<EarlierRequested> for ChatListView {}
+impl EventEmitter<LockPasswordRequested> for ChatListView {}
 
 /// The user clicked the ringed avatar of someone with a status.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,10 +160,12 @@ impl ChatListView {
             folded: false,
             labels,
             active_label: None,
-            making_label: false,
+            label_form: None,
+            label_for: None,
             label_input,
             label_color: natizap_ui::theme::LABEL_COLORS[0].0,
             label_bad: false,
+            snooze_picker: None,
         }
     }
 
@@ -281,6 +291,7 @@ impl Render for ChatListView {
             .text_color(rgb(theme.text))
             .child(match self.folder {
                 Folder::Archive => folder_header("Archived", ARCHIVE_ABOUT, cx),
+                Folder::Snoozed => folder_header("Snoozed", SNOOZED_ABOUT, cx),
                 Folder::Locked => folder_header("Locked chats", LOCKED_ABOUT, cx),
                 Folder::Chats => div().flex().items_center().px_5().pt_4().pb_2().child(
                     div()
@@ -314,12 +325,14 @@ impl Render for ChatListView {
                 let entries: Vec<Div> = self
                     .locked_entry(theme, cx)
                     .into_iter()
+                    .chain(self.snoozed_entry(theme, cx))
                     .chain(self.archive_entry(theme, cx))
                     .collect();
                 panel.children(entries)
             })
             .child(body)
             .children(self.label_dialog(cx))
+            .children(self.snooze_dialog(cx))
             .children(self.popup(cx))
             .into_any_element()
     }
@@ -362,7 +375,11 @@ impl ChatListView {
                         let selected = this.selected.as_ref() == Some(&row.id)
                             || matches!(
                                 &this.popup,
-                                Some(ChatPopup::Menu(chat, _)) if *chat == row.id
+                                Some(
+                                    ChatPopup::Menu(chat, _)
+                                        | ChatPopup::Download(chat, _)
+                                        | ChatPopup::Labels(chat, _)
+                                ) if *chat == row.id
                             );
                         let clicked = row.clone();
                         let pressed = row.id.clone();
@@ -415,7 +432,15 @@ impl ChatListView {
                         let shown = if this.folded {
                             folded_row(row, face, theme)
                         } else {
-                            chat_row(row, face, line, now, theme, cx)
+                            // The chat's labels as dots, four at most.
+                            let dots: Vec<u32> = this
+                                .labels
+                                .carried(&row.addresses, &row.id)
+                                .iter()
+                                .take(4)
+                                .map(|label| dot_color(label))
+                                .collect();
+                            chat_row(row, face, line, dots, now, theme, cx)
                         };
                         let dragged = DraggedChat(clicked.clone());
                         let tabbed = clicked.clone();

@@ -164,6 +164,10 @@ pub struct ConversationView {
     /// The calendar a custom send-later time is picked on, while its
     /// dialog is open.
     later_picker: Option<Entity<DateTimePicker>>,
+    /// How often a message sent later repeats, as its dialog chose.
+    later_repeat: Option<crate::repeat::Repeat>,
+    /// How often a reminder repeats, as its dialog chose.
+    reminder_repeat: Option<crate::repeat::Repeat>,
     spelling: Spellcheck,
     /// The message whose info shows.
     info: Option<MessageInfo>,
@@ -198,6 +202,13 @@ pub struct ConversationView {
     away_from_end: bool,
     /// Where the header's menu is open.
     chat_menu: Option<Point<Pixels>>,
+    /// The export dialog's choices, while it is open.
+    exporting: Option<exporting::Exporting>,
+    /// A thumbnail clicked once, waiting to see whether a second
+    /// click makes it a double-click reply instead of opening it:
+    /// its generation and the media.
+    pending_thumbnail: Option<(u64, MediaView)>,
+    thumbnail_generation: u64,
     /// A voice note being recorded.
     recorder: Option<Recorder>,
     /// Why the microphone would not record, shown for a while.
@@ -375,6 +386,8 @@ impl ConversationView {
             reminder_bad: false,
             reminder_picker,
             later_picker: None,
+            later_repeat: None,
+            reminder_repeat: None,
             spelling: Spellcheck::new(spelling),
             info: None,
             quick_lit: 0,
@@ -392,6 +405,9 @@ impl ConversationView {
             shown_items: Arc::from([]),
             away_from_end: false,
             chat_menu: None,
+            exporting: None,
+            pending_thumbnail: None,
+            thumbnail_generation: 0,
             recorder: None,
             mic_problem: None,
             dictation: Dictation::default(),
@@ -655,6 +671,7 @@ impl Render for ConversationView {
             .children(self.picture_viewer(window, cx))
             .children(self.carousel_view(window, cx))
             .children(self.chat_menu(cx))
+            .children(self.export_dialog(cx))
             .into_any_element()
     }
 }

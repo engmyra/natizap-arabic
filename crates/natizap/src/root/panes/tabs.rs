@@ -58,6 +58,7 @@ impl Root {
         list.rows()
             .iter()
             .chain(list.archived().iter())
+            .chain(list.snoozed().iter())
             .find(|row| row.id == chat.id)
             .map_or_else(|| chat.clone(), open_chat)
     }

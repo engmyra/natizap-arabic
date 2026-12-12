@@ -5,6 +5,7 @@ use natizap_protocol::ChatId;
 use rusqlite::params;
 
 use super::MessageStore;
+use crate::repeat::Repeat;
 
 /// A message to be reminded of at a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub(crate) struct Reminder {
     pub(crate) summary: String,
     /// When, in Unix seconds.
     pub(crate) at: i64,
+    /// How often it comes round again, when it does.
+    pub(crate) repeat: Option<Repeat>,
 }
 
 impl MessageStore {
@@ -24,14 +27,15 @@ impl MessageStore {
     pub(crate) fn remind(&self, reminder: &Reminder) -> rusqlite::Result<()> {
         self.connection
             .prepare_cached(
-                "INSERT OR REPLACE INTO reminders (message_id, chat, summary, at)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT OR REPLACE INTO reminders (message_id, chat, summary, at, repeat)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
             )?
             .execute(params![
                 reminder.message_id,
                 reminder.chat.as_str(),
                 reminder.summary,
-                reminder.at
+                reminder.at,
+                reminder.repeat.map(Repeat::code)
             ])
             .map(drop)
     }
@@ -47,13 +51,19 @@ impl MessageStore {
     /// Every reminder waiting, soonest first.
     pub(crate) fn all_reminders(&self) -> rusqlite::Result<Vec<Reminder>> {
         self.connection
-            .prepare_cached("SELECT message_id, chat, summary, at FROM reminders ORDER BY at")?
+            .prepare_cached(
+                "SELECT message_id, chat, summary, at, repeat FROM reminders ORDER BY at",
+            )?
             .query_map([], |row| {
                 Ok(Reminder {
                     message_id: row.get(0)?,
                     chat: ChatId::new(&row.get::<_, String>(1)?),
                     summary: row.get(2)?,
                     at: row.get(3)?,
+                    repeat: row
+                        .get::<_, Option<String>>(4)?
+                        .as_deref()
+                        .and_then(Repeat::from_code),
                 })
             })?
             .collect()
@@ -70,6 +80,7 @@ mod tests {
             chat: ChatId::new("1@s.whatsapp.net"),
             summary: format!("about {id}"),
             at,
+            repeat: None,
         }
     }
 

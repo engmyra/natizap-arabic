@@ -47,13 +47,21 @@ impl Root {
         let directory = notifier.clone();
         cx.observe(chats, move |_, chats, cx| {
             let chats = chats.read(cx);
-            let rows = || chats.rows().iter().chain(chats.archived().iter());
-            // Archived chats stay silent, as the phone keeps them.
+            let rows = || {
+                chats
+                    .rows()
+                    .iter()
+                    .chain(chats.archived().iter())
+                    .chain(chats.snoozed().iter())
+            };
+            // Archived chats stay silent, as the phone keeps them;
+            // snoozed ones stay silent until they wake.
             let silent: HashSet<ChatId> = chats
                 .rows()
                 .iter()
                 .filter(|row| row.muted)
                 .chain(chats.archived().iter())
+                .chain(chats.snoozed().iter())
                 .flat_map(addresses)
                 .collect();
             let titles: HashMap<ChatId, SharedString> = rows()

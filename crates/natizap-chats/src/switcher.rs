@@ -405,6 +405,8 @@ mod tests {
             business: false,
             disappearing: None,
             auto_download: None,
+            snoozed_until: None,
+            locked: false,
         }
     }
 

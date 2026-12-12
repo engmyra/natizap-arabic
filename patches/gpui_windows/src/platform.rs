@@ -61,6 +61,9 @@ pub struct WindowsPlatform {
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
     icon: HICON,
+    // natizap: the small icon Windows draws in the taskbar and the
+    // title bar; the big one alone left those blank or scaled badly.
+    icon_small: HICON,
     background_executor: BackgroundExecutor,
     foreground_executor: ForegroundExecutor,
     text_system: Arc<dyn PlatformTextSystem>,
@@ -261,10 +264,22 @@ impl WindowsPlatform {
         } else {
             None
         };
-        let icon = if !headless {
-            load_icon().unwrap_or_default()
+        // natizap: load the big and the small icon at the sizes Windows
+        // asks for, and say so when one cannot be loaded instead of
+        // silently showing no icon at all.
+        let (icon, icon_small) = if !headless {
+            (
+                load_icon(SM_CXICON, SM_CYICON).unwrap_or_else(|error| {
+                    log::warn!("could not load the window icon: {error}");
+                    HICON::default()
+                }),
+                load_icon(SM_CXSMICON, SM_CYSMICON).unwrap_or_else(|error| {
+                    log::warn!("could not load the small window icon: {error}");
+                    HICON::default()
+                }),
+            )
         } else {
-            HICON::default()
+            (HICON::default(), HICON::default())
         };
 
         Ok(Self {
@@ -275,6 +290,7 @@ impl WindowsPlatform {
             vsync_stop: RefCell::new(None),
             headless,
             icon,
+            icon_small,
             background_executor,
             foreground_executor,
             text_system,
@@ -306,6 +322,7 @@ impl WindowsPlatform {
     fn generate_creation_info(&self) -> WindowCreationInfo {
         WindowCreationInfo {
             icon: self.icon,
+            icon_small: self.icon_small,
             executor: self.foreground_executor.clone(),
             current_cursor: self.inner.state.current_cursor.get(),
             cursor_visible: self.inner.state.cursor_visible.clone(),
@@ -1475,6 +1492,7 @@ impl Drop for WindowsPlatform {
 
 pub(crate) struct WindowCreationInfo {
     pub(crate) icon: HICON,
+    pub(crate) icon_small: HICON,
     pub(crate) executor: ForegroundExecutor,
     pub(crate) current_cursor: Option<HCURSOR>,
     pub(crate) cursor_visible: Arc<AtomicBool>,
@@ -1684,16 +1702,19 @@ fn file_save_dialog(
     Ok(Some(PathBuf::from(file_path_string)))
 }
 
-fn load_icon() -> Result<HICON> {
+// natizap: the size is the caller's, from the system metrics, so the
+// taskbar's small icon is the `.ico`'s own small picture and not the
+// big one scaled down (or nothing, as it was).
+fn load_icon(width: SYSTEM_METRICS_INDEX, height: SYSTEM_METRICS_INDEX) -> Result<HICON> {
     let module = unsafe { GetModuleHandleW(None).context("unable to get module handle")? };
     let handle = unsafe {
         LoadImageW(
             Some(module.into()),
             windows::core::PCWSTR(1 as _),
             IMAGE_ICON,
-            0,
-            0,
-            LR_DEFAULTSIZE | LR_SHARED,
+            GetSystemMetrics(width),
+            GetSystemMetrics(height),
+            LR_SHARED,
         )
         .context("unable to load icon file")?
     };

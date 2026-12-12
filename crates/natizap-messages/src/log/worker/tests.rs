@@ -46,6 +46,7 @@ fn chat_of(count: usize) -> rusqlite::Result<(MessageStore, Seat)> {
         title: "Ana".into(),
         unread: 0,
         muted: false,
+        locked: false,
     };
     Ok((store, Seat::new(chat, &Arc::default())))
 }

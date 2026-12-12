@@ -2,7 +2,7 @@
 //! with its photos, videos and voice notes beside it, and plain text in
 //! the layout WhatsApp's own export uses, which other tools read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,6 +38,52 @@ impl Words {
     }
 }
 
+/// What an export is written as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExportFormat {
+    /// Plain text only, as WhatsApp writes it.
+    Text,
+    /// The page only.
+    Page,
+    /// Both, in a folder.
+    Both,
+    /// Both and the attachments, in one zip file.
+    Zip,
+}
+
+impl ExportFormat {
+    fn text(self) -> bool {
+        matches!(self, Self::Text | Self::Both | Self::Zip)
+    }
+
+    fn page(self) -> bool {
+        matches!(self, Self::Page | Self::Both | Self::Zip)
+    }
+}
+
+/// How an export is written, as its dialog chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExportOptions {
+    pub(crate) format: ExportFormat,
+    /// Copy the downloaded attachments beside the text.
+    pub(crate) include_media: bool,
+    /// Only messages sent at or after this Unix second, when given.
+    pub(crate) from: Option<i64>,
+    /// Only messages sent at or before this Unix second, when given.
+    pub(crate) to: Option<i64>,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            format: ExportFormat::Both,
+            include_media: true,
+            from: None,
+            to: None,
+        }
+    }
+}
+
 /// One chat to write out.
 #[derive(Debug, Clone)]
 pub(crate) struct Export {
@@ -47,27 +93,41 @@ pub(crate) struct Export {
     pub(crate) names: Arc<HashMap<ChatId, PersonName>>,
     pub(crate) words: Words,
     pub(crate) theme: Theme,
+    pub(crate) options: ExportOptions,
 }
 
 impl Export {
-    /// Writes `messages`, oldest first, into a new folder in `into`.
-    /// Returns the page written.
+    /// Writes `messages`, oldest first, into `into` as the options
+    /// chose: a new folder, or one zip file. Returns what was written:
+    /// the page, the text, or the zip.
     pub(crate) fn write(&self, messages: &[Message], into: &Path) -> std::io::Result<PathBuf> {
-        let folder = free_folder(into, &file_name(&self.title));
-        let media = folder.join("media");
-        fs::create_dir_all(&media)?;
+        let options = self.options;
         let members = Members {
             names: Arc::clone(&self.names),
             ..Members::default()
         };
         let senders = Senders::of(messages, &members);
+        let messages: Vec<&Message> = messages
+            .iter()
+            .filter(|message| {
+                options.from.is_none_or(|from| message.sent_at >= from)
+                    && options.to.is_none_or(|to| message.sent_at <= to)
+            })
+            .collect();
+        // Attachments keep their names unless two would collide, when
+        // the later ones are numbered: copying over would lose one.
+        let mut taken: HashSet<String> = HashSet::new();
         let mut lines = Vec::with_capacity(messages.len());
-        for message in messages {
-            let file = message
-                .media_file
-                .as_deref()
-                .filter(|file| file.is_file())
-                .and_then(|file| copy_into(file, &media));
+        for message in &messages {
+            let file = if options.include_media {
+                message
+                    .media_file
+                    .as_deref()
+                    .filter(|file| file.is_file())
+                    .map(|file| (file.to_path_buf(), unique_name(file, &mut taken)))
+            } else {
+                None
+            };
             let who = if message.from_me {
                 self.words.you.to_owned()
             } else if self.group {
@@ -94,13 +154,61 @@ impl Export {
                 } else {
                     message.text.clone()
                 },
-                file,
+                file: file.as_ref().map(|(_, name)| name.clone()),
+                source: file.map(|(source, _)| source),
             });
         }
-        fs::write(folder.join("chat.txt"), self.text(&lines))?;
-        let page = folder.join("chat.html");
-        fs::write(&page, self.page(&lines))?;
-        Ok(page)
+        if options.format == ExportFormat::Zip {
+            return self.write_zip(&lines, into);
+        }
+        let folder = free_folder(into, &file_name(&self.title));
+        fs::create_dir_all(&folder)?;
+        if options.include_media && lines.iter().any(|line| line.source.is_some()) {
+            let media = folder.join("media");
+            fs::create_dir_all(&media)?;
+            for line in &lines {
+                if let (Some(source), Some(name)) = (&line.source, &line.file)
+                    && let Err(error) = fs::copy(source, media.join(name))
+                {
+                    tracing::warn!(%error, file = %source.display(), "could not copy an attachment");
+                }
+            }
+        }
+        if options.format.text() {
+            fs::write(folder.join("chat.txt"), self.text(&lines))?;
+        }
+        if options.format.page() {
+            let page = folder.join("chat.html");
+            fs::write(&page, self.page(&lines))?;
+            Ok(page)
+        } else {
+            Ok(folder.join("chat.txt"))
+        }
+    }
+
+    /// The export as one zip file in `into`, attachments under
+    /// `media/` as in the folder form. Written by hand, stored
+    /// uncompressed: the attachments are compressed formats already,
+    /// and a zip writer is not worth a dependency for this.
+    fn write_zip(&self, lines: &[Line], into: &Path) -> std::io::Result<PathBuf> {
+        let name = file_name(&self.title);
+        let path = free_file(into, &format!("{name} - natizap"), "zip");
+        let mut entries: Vec<(String, Vec<u8>)> = vec![
+            ("chat.txt".to_owned(), self.text(lines).into_bytes()),
+            ("chat.html".to_owned(), self.page(lines).into_bytes()),
+        ];
+        for line in lines {
+            if let (Some(source), Some(name)) = (&line.source, &line.file) {
+                match fs::read(source) {
+                    Ok(bytes) => entries.push((format!("media/{name}"), bytes)),
+                    Err(error) => {
+                        tracing::warn!(%error, file = %source.display(), "could not read an attachment");
+                    }
+                }
+            }
+        }
+        fs::write(&path, zip_bytes(&entries)?)?;
+        Ok(path)
     }
 
     /// `02/12/2026 09:30 - Name: text`, as WhatsApp writes its exports.
@@ -224,18 +332,28 @@ struct Line {
     text: Option<String>,
     /// Its attachment's name in the export's media folder.
     file: Option<String>,
+    /// Where the attachment is now, to copy or zip it from.
+    source: Option<PathBuf>,
 }
 
-/// Copies `file` into `media`, returning its name there.
-fn copy_into(file: &Path, media: &Path) -> Option<String> {
-    let name = file.file_name()?.to_string_lossy().into_owned();
-    match fs::copy(file, media.join(&name)) {
-        Ok(_) => Some(name),
-        Err(error) => {
-            tracing::warn!(%error, file = %file.display(), "could not copy an attachment");
-            None
-        }
+/// `file`'s name in the export, numbered when `taken` already holds
+/// it, so two attachments called the same both survive.
+fn unique_name(file: &Path, taken: &mut HashSet<String>) -> String {
+    let name = file.file_name().map_or_else(
+        || "file".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    if taken.insert(name.clone()) {
+        return name;
     }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem.to_owned(), format!(".{extension}")),
+        _ => (name.clone(), String::new()),
+    };
+    (2..)
+        .map(|n| format!("{stem} ({n}){extension}"))
+        .find(|candidate| taken.insert(candidate.clone()))
+        .unwrap_or(name)
 }
 
 /// `title` made safe as a file name on every system.
@@ -270,6 +388,85 @@ fn free_folder(into: &Path, name: &str) -> PathBuf {
         .unwrap_or(first)
 }
 
+/// A file named `name`.`extension` in `into` that does not exist yet.
+fn free_file(into: &Path, name: &str, extension: &str) -> PathBuf {
+    let first = into.join(format!("{name}.{extension}"));
+    if !first.exists() {
+        return first;
+    }
+    (2..10_000)
+        .map(|n| into.join(format!("{name} ({n}).{extension}")))
+        .find(|file| !file.exists())
+        .unwrap_or(first)
+}
+
+/// `entries` as a zip archive of stored (uncompressed) files, names
+/// in UTF-8. Files over 4 GiB do not fit this form and are refused.
+fn zip_bytes(entries: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
+    let too_big = || std::io::Error::other("an attachment is too large to zip");
+    let mut out: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    for (name, bytes) in entries {
+        let size = u32::try_from(bytes.len()).map_err(|_| too_big())?;
+        let name_len = u16::try_from(name.len()).map_err(|_| too_big())?;
+        let offset = u32::try_from(out.len()).map_err(|_| too_big())?;
+        let crc = crc32(bytes);
+        // Local file header, then the name and the bytes.
+        out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
+        out.extend_from_slice(&20_u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0x0800_u16.to_le_bytes()); // UTF-8 names
+        out.extend_from_slice(&0_u16.to_le_bytes()); // stored
+        out.extend_from_slice(&0_u16.to_le_bytes()); // time
+        out.extend_from_slice(&0x21_u16.to_le_bytes()); // 1980-01-01
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes()); // no extra field
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(bytes);
+        // The same entry in the central directory, written at the end.
+        central.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
+        central.extend_from_slice(&20_u16.to_le_bytes()); // made by
+        central.extend_from_slice(&20_u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0x0800_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0x21_u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
+        central.extend_from_slice(&[0_u8; 12]); // extra, comment, disk, attributes
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let count = u16::try_from(entries.len()).map_err(|_| too_big())?;
+    let central_at = u32::try_from(out.len()).map_err(|_| too_big())?;
+    let central_len = u32::try_from(central.len()).map_err(|_| too_big())?;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
+    out.extend_from_slice(&[0_u8; 4]); // this disk, and the directory's
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&central_len.to_le_bytes());
+    out.extend_from_slice(&central_at.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes()); // no comment
+    Ok(out)
+}
+
+/// The CRC-32 (IEEE) a zip entry carries.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0_u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
+        }
+    }
+    !crc
+}
+
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -294,6 +491,7 @@ mod tests {
                 attached: "file attached",
             },
             theme: natizap_ui::theme::NATIVE[0].1,
+            options: ExportOptions::default(),
         }
     }
 
@@ -322,6 +520,62 @@ mod tests {
         // A second export of the same chat keeps the first.
         let again = export(false).write(&messages, &dir)?;
         assert_ne!(again, page);
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn zips_only_the_range_asked_for_and_numbers_colliding_names() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("natizap-export-zip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("a"))?;
+        fs::create_dir_all(dir.join("b"))?;
+        fs::write(dir.join("a/photo.jpg"), b"one")?;
+        fs::write(dir.join("b/photo.jpg"), b"two")?;
+        let mut first = text_message("1", 1_000_000, false, "first");
+        first.media_file = Some(dir.join("a/photo.jpg"));
+        let mut second = text_message("2", 1_000_060, false, "second");
+        second.media_file = Some(dir.join("b/photo.jpg"));
+        let old = text_message("0", 10, false, "too old");
+        let mut export = export(false);
+        export.options = ExportOptions {
+            format: ExportFormat::Zip,
+            include_media: true,
+            from: Some(999_999),
+            to: None,
+        };
+        let path = export.write(&[old, first, second], &dir)?;
+        assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("zip"));
+        let bytes = fs::read(&path)?;
+        // Stored entries: each name stands in the archive, and the
+        // text itself is readable in place.
+        let archive = String::from_utf8_lossy(&bytes);
+        for name in [
+            "chat.txt",
+            "chat.html",
+            "media/photo.jpg",
+            "media/photo (2).jpg",
+        ] {
+            assert!(archive.contains(name), "{name} in the zip");
+        }
+        assert!(!archive.contains("too old"));
+        assert!(archive.contains("second"));
+        assert_eq!(&bytes[..4], b"PK\x03\x04");
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        // Without media, the folder holds only the text asked for.
+        export.options = ExportOptions {
+            format: ExportFormat::Text,
+            include_media: false,
+            from: None,
+            to: None,
+        };
+        let text_only = export.write(&[text_message("3", 1_000_120, true, "hi")], &dir)?;
+        assert_eq!(
+            text_only.file_name().and_then(|name| name.to_str()),
+            Some("chat.txt")
+        );
+        assert!(!text_only.with_file_name("chat.html").exists());
+        assert!(!text_only.with_file_name("media").exists());
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }

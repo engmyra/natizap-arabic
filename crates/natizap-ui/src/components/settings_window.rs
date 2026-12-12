@@ -63,6 +63,17 @@ impl SettingsWindow {
     pub fn new(pages: Vec<SettingsPage>) -> Self {
         Self { pages, shown: 0 }
     }
+
+    /// Shows `pages` with the one titled `shown` open, for going
+    /// straight to a category; the first one when there is none such.
+    #[must_use]
+    pub fn new_showing(pages: Vec<SettingsPage>, shown: &str) -> Self {
+        let shown = pages
+            .iter()
+            .position(|page| page.title == shown)
+            .unwrap_or(0);
+        Self { pages, shown }
+    }
 }
 
 impl SettingsWindow {

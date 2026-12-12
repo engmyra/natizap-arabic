@@ -59,7 +59,12 @@ the `natizap:` changes over, until GPUI wraps bidirectional text itself.
 From [Zed](https://github.com/zed-industries/zed) at the commit the root
 `Cargo.toml` pins, Apache-2.0 licensed; its manifest is written out from
 Zed's workspace with the Git dependencies pinned to the same commit. The
-only change is in `src/direct_write.rs`, marked `natizap:`, plus its tests.
+changes, all marked `natizap:`, are in `src/direct_write.rs` (plus its
+tests) and in the window icon: `src/platform.rs` loads the embedded icon
+at both the big and the small system size (and logs a failure instead of
+silently showing none), and `src/window.rs` registers the window class
+with `WNDCLASSEXW` so it carries the small icon (`hIconSm`) the taskbar
+and title bar draw; with only the big one they showed no icon.
 
 It ports zed-industries/zed#67281 (still open upstream, so no pin bump can
 bring it): DirectWrite had already reordered and shaped each run, but the
@@ -79,4 +84,5 @@ crate (`gpui_apple`, `gpui_web`, `gpui_wgpu`) needs touching: the
 DirectWrite glyphs are sorted into paint order here, and the split follows
 the run's index order there.
 
-Remove this copy and its patch entry once a Zed release carries #67281.
+Remove this copy and its patch entry once a Zed release carries #67281
+and registers its window class with a small icon.

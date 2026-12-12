@@ -61,6 +61,9 @@ pub(crate) struct Chat {
     /// `None` follows the account setting, `Some(true)` always,
     /// `Some(false)` never. Local only; nothing is sent to WhatsApp.
     pub(crate) auto_download: Option<bool>,
+    /// Snoozed on this computer until this Unix time: out of the list,
+    /// in the Snoozed folder, and silent. Local only.
+    pub(crate) snoozed_until: Option<i64>,
 }
 
 impl Chat {
@@ -78,6 +81,7 @@ impl Chat {
             favorite: false,
             locked: false,
             auto_download: None,
+            snoozed_until: None,
             disappearing: None,
         }
     }
@@ -90,6 +94,12 @@ impl Chat {
             Some(Mute::Until(until)) => until > now,
             None => false,
         }
+    }
+
+    /// Whether the chat is snoozed at Unix time `now`.
+    #[must_use]
+    pub(crate) fn is_snoozed(&self, now: i64) -> bool {
+        self.snoozed_until.is_some_and(|until| until > now)
     }
 
     fn show(&mut self, preview: Preview) {
@@ -117,6 +127,7 @@ impl Chat {
         self.favorite |= other.favorite;
         self.locked |= other.locked;
         self.auto_download = self.auto_download.or(other.auto_download);
+        self.snoozed_until = self.snoozed_until.max(other.snoozed_until);
     }
 }
 
@@ -200,6 +211,8 @@ pub(crate) enum ChatChange {
     Locked(ChatId, bool),
     /// Its files download on their own, or follow the account setting.
     AutoDownload(ChatId, Option<bool>),
+    /// Snoozed on this computer until the given Unix time, or woken.
+    Snoozed(ChatId, Option<i64>),
 }
 
 /// What changed since the last [`ChatBook::take_dirty`], for persistence.
@@ -310,6 +323,9 @@ impl ChatBook {
             ChatChange::AutoDownload(id, on) => {
                 self.update(&id, |chat| chat.auto_download = on);
             }
+            ChatChange::Snoozed(id, until) => {
+                self.update(&id, |chat| chat.snoozed_until = until);
+            }
             ChatChange::Read(id, read) => self.update(&id, |chat| {
                 if read {
                     chat.unread = 0;
@@ -320,18 +336,27 @@ impl ChatBook {
         }
     }
 
-    /// The chat list as shown: pinned chats first, most recently pinned on
-    /// top, then the rest by latest activity. Archived and locked chats are
-    /// left out.
+    /// The chat list as shown at Unix time `now`: pinned chats first,
+    /// most recently pinned on top, then the rest by latest activity.
+    /// Archived, locked and snoozed chats are left out.
     #[must_use]
-    pub(crate) fn listed(&self) -> Vec<&Chat> {
-        self.ordered(|chat| !chat.archived && !chat.locked)
+    pub(crate) fn listed(&self, now: i64) -> Vec<&Chat> {
+        self.ordered(|chat| !chat.archived && !chat.locked && !chat.is_snoozed(now))
     }
 
-    /// The archived chats, in the list's order; locked ones are left out.
+    /// The archived chats, in the list's order; locked ones are left
+    /// out, snoozed ones stay: the archive outranks a snooze.
     #[must_use]
     pub(crate) fn archived(&self) -> Vec<&Chat> {
         self.ordered(|chat| chat.archived && !chat.locked)
+    }
+
+    /// The chats snoozed at Unix time `now`, in the list's order;
+    /// locked ones are left out (the lock outranks a snooze) and
+    /// archived ones stay in the archive.
+    #[must_use]
+    pub(crate) fn snoozed(&self, now: i64) -> Vec<&Chat> {
+        self.ordered(|chat| !chat.archived && !chat.locked && chat.is_snoozed(now))
     }
 
     /// The locked chats, archived or not, in the list's order.
@@ -548,7 +573,7 @@ mod tests {
     }
 
     fn order(book: &ChatBook) -> Vec<&str> {
-        book.listed().iter().map(|chat| chat.id.as_str()).collect()
+        book.listed(0).iter().map(|chat| chat.id.as_str()).collect()
     }
 
     #[test]
@@ -607,7 +632,7 @@ mod tests {
         ]));
         book.apply(ChatChange::Favorites(vec![id("b@s.whatsapp.net")]));
         let favorites: Vec<&str> = book
-            .listed()
+            .listed(0)
             .into_iter()
             .filter(|chat| chat.favorite)
             .map(|chat| chat.id.as_str())
@@ -624,7 +649,7 @@ mod tests {
         ));
         book.apply(ChatChange::Archived(id("a@s.whatsapp.net"), true));
 
-        assert_eq!(book.listed().len(), 0);
+        assert_eq!(book.listed(0).len(), 0);
         assert_eq!(book.archived().len(), 1);
     }
 
@@ -638,13 +663,34 @@ mod tests {
         book.apply(ChatChange::Locked(id("a@s.whatsapp.net"), true));
         book.apply(ChatChange::Locked(id("b@s.whatsapp.net"), true));
 
-        assert_eq!(book.listed().len(), 0);
+        assert_eq!(book.listed(0).len(), 0);
         assert_eq!(book.archived().len(), 0);
         assert_eq!(book.locked().len(), 2);
 
         book.apply(ChatChange::Locked(id("b@s.whatsapp.net"), false));
         assert_eq!(book.archived().len(), 1);
         assert_eq!(book.locked().len(), 1);
+    }
+
+    #[test]
+    fn snoozed_chats_leave_the_list_until_they_wake() {
+        let mut book = ChatBook::default();
+        for chat in ["a@s.whatsapp.net", "b@s.whatsapp.net", "c@s.whatsapp.net"] {
+            book.apply(ChatChange::Message(id(chat), message("hi", 1, false)));
+            book.apply(ChatChange::Snoozed(id(chat), Some(1_000)));
+        }
+        // The archive and the lock outrank a snooze.
+        book.apply(ChatChange::Archived(id("b@s.whatsapp.net"), true));
+        book.apply(ChatChange::Locked(id("c@s.whatsapp.net"), true));
+
+        assert_eq!(book.listed(500).len(), 0);
+        assert_eq!(book.snoozed(500).len(), 1);
+        assert_eq!(book.archived().len(), 1);
+        assert_eq!(book.locked().len(), 1);
+        // Woken by the clock, and by hand.
+        assert_eq!(book.listed(1_000).len(), 1);
+        book.apply(ChatChange::Snoozed(id("a@s.whatsapp.net"), None));
+        assert_eq!(book.snoozed(500).len(), 0);
     }
 
     #[test]
@@ -713,7 +759,7 @@ mod tests {
         ));
         book.apply(ChatChange::SameChat(lid.clone(), phone.clone()));
 
-        assert_eq!(book.listed().len(), 1);
+        assert_eq!(book.listed(0).len(), 1);
         let merged = book
             .get(&phone)
             .map(|c| (c.preview.clone().map(|p| p.text), c.unread));
@@ -724,7 +770,7 @@ mod tests {
         );
 
         book.apply(ChatChange::Message(lid, message("later", 3, false)));
-        assert_eq!(book.listed().len(), 1);
+        assert_eq!(book.listed(0).len(), 1);
     }
 
     #[test]
@@ -739,7 +785,7 @@ mod tests {
             message("post", 1, false),
         ));
 
-        assert_eq!(book.listed().len(), 0);
+        assert_eq!(book.listed(0).len(), 0);
     }
 
     fn title(book: &ChatBook, chat: &ChatId) -> Option<String> {
@@ -807,7 +853,7 @@ mod tests {
             "Bruno".into(),
         ));
 
-        assert_eq!(book.listed().len(), 0);
+        assert_eq!(book.listed(0).len(), 0);
         assert_eq!(book.take_dirty().people.len(), 2);
     }
 
@@ -830,7 +876,7 @@ mod tests {
 
         book.apply(ChatChange::Deleted(id("a@s.whatsapp.net")));
         assert!(book.take_dirty().chats.contains(&id("a@lid")));
-        assert_eq!(book.listed().len(), 0);
+        assert_eq!(book.listed(0).len(), 0);
     }
 
     #[test]

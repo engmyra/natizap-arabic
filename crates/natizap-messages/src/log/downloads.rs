@@ -8,6 +8,7 @@ use gpui::{AppContext as _, ClipboardItem, Context, Image, ImageFormat, Task};
 use natizap_playback::save_poster;
 use natizap_protocol::{ActionError, ContentKind, Received};
 
+use super::jobs::DownloadState;
 use super::{Input, MessageLog, SoundReady};
 use crate::first_page;
 use crate::media::{Fetch, PosterJob, PosterSource};
@@ -177,6 +178,7 @@ impl MessageLog {
         // does; done for every old attachment a chat shows, it floods
         // WhatsApp, which then refuses everything for a while.
         if then == Then::Keep && fetch.media.link_expired() {
+            self.note_expired(&fetch.message_id);
             return;
         }
         // One the user stopped downloads again only when asked for.
@@ -199,18 +201,23 @@ impl MessageLog {
                     .iter()
                     .any(|waiting| waiting.message_id == fetch.message_id)
                 {
-                    self.background.waiting.push_back(fetch);
+                    self.background.waiting.push_back(fetch.clone());
                 }
+                self.note_job(&fetch, &then, DownloadState::Queued);
+                cx.notify();
                 return;
             }
             self.background.running += 1;
         }
         if let Some(waiting) = self.fetching.get_mut(&fetch.message_id) {
             if then != Then::Keep {
-                waiting.push(then);
+                waiting.push(then.clone());
             }
+            self.note_job(&fetch, &then, DownloadState::Active);
+            cx.notify();
             return;
         }
+        self.note_job(&fetch, &then, DownloadState::Active);
         self.fetching.insert(fetch.message_id.clone(), vec![then]);
         let retry = background.then(|| fetch.clone());
         let path = self.download_target(&fetch);
@@ -259,7 +266,9 @@ impl MessageLog {
                     // again, and the rest wait with it.
                     log.fetching.remove(&message_id);
                     log.background.waiting.push_front(retry);
+                    log.set_job_state(&message_id, DownloadState::Queued);
                     log.rest_background(cx);
+                    cx.notify();
                     return;
                 }
                 match saved {
@@ -272,15 +281,19 @@ impl MessageLog {
                         if let Some(waiting) = log.fetching.get_mut(&message_id) {
                             waiting.clear();
                         }
+                        log.fail_job(&message_id, &error);
                         log.failed.fetches.insert(message_id);
                     }
                 }
+                cx.notify();
                 if background {
                     log.next_background(cx);
                 }
             });
         });
         self.running.insert(id, Running { task, background });
+        self.tick_downloads(cx);
+        cx.notify();
     }
 
     /// Stops downloading message `message_id`'s attachment, as its ring's
@@ -292,6 +305,7 @@ impl MessageLog {
         drop(running.task);
         self.receiving.remove(message_id);
         self.fetching.remove(message_id);
+        self.forget_job(message_id);
         self.stopped.insert(message_id.to_owned());
         if running.background {
             self.background.running = self.background.running.saturating_sub(1);
@@ -311,6 +325,7 @@ impl MessageLog {
         cx: &mut Context<Self>,
     ) {
         let waiting = self.fetching.remove(message_id).unwrap_or_default();
+        self.forget_job(message_id);
         self.send_input(Input::from(MessageChange::MediaSaved {
             message_id: message_id.to_owned(),
             file: path.to_owned(),
@@ -337,7 +352,7 @@ impl MessageLog {
     }
 
     /// Starts the next attachments waiting, as many as may go at once.
-    fn next_background(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn next_background(&mut self, cx: &mut Context<Self>) {
         while !self.background.resting && self.background.running < BACKGROUND_AT_ONCE {
             let Some(next) = self.background.waiting.pop_front() else {
                 return;
@@ -414,7 +429,7 @@ impl MessageLog {
 
     /// Tries again what failed: the connection is back. Reading the open
     /// chat anew fetches what it shows.
-    pub(super) fn retry_failed(&mut self) {
+    pub(super) fn retry_failed(&mut self, cx: &mut Context<Self>) {
         let failed = std::mem::take(&mut self.failed);
         if failed.fetches.is_empty() && failed.posters.is_empty() {
             return;
@@ -426,7 +441,9 @@ impl MessageLog {
         );
         self.fetching.retain(|id, _| !failed.fetches.contains(id));
         self.posters.retain(|id| !failed.posters.contains(id));
+        self.forget_failed_jobs();
         self.send_input(Input::Refresh);
+        cx.notify();
     }
 }
 
@@ -441,8 +458,8 @@ const BACKGROUND_REST: std::time::Duration = std::time::Duration::from_secs(30);
 /// Attachments downloading without being asked for, and those waiting.
 #[derive(Debug, Default)]
 pub(super) struct Background {
-    running: usize,
-    waiting: VecDeque<Fetch>,
+    pub(super) running: usize,
+    pub(super) waiting: VecDeque<Fetch>,
     /// Waiting out WhatsApp's rate limit.
     resting: bool,
 }
@@ -451,9 +468,9 @@ pub(super) struct Background {
 #[derive(Debug)]
 pub(super) struct Running {
     /// The download itself: dropped, it stops.
-    task: Task<()>,
+    pub(super) task: Task<()>,
     /// Whether it was started without being asked for.
-    background: bool,
+    pub(super) background: bool,
 }
 
 /// How far along an attachment's download is.
@@ -479,7 +496,7 @@ impl Download {
 /// Downloads and stills that failed, by message id.
 #[derive(Debug, Default)]
 pub(super) struct Failed {
-    fetches: HashSet<String>,
+    pub(super) fetches: HashSet<String>,
     posters: HashSet<String>,
 }
 

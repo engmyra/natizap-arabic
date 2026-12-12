@@ -97,7 +97,7 @@ impl MessageLog {
 
     /// What `chat` is called: its title when it is on screen, else what
     /// the person is called, else its number.
-    fn chat_title(&self, chat: &ChatId) -> String {
+    pub(super) fn chat_title(&self, chat: &ChatId) -> String {
         if let Some(open) = self
             .threads
             .values()

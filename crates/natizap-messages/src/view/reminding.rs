@@ -88,7 +88,16 @@ impl ConversationView {
                                 theme.muted
                             }))
                             .child(cx.tr(hint)),
-                    ),
+                    )
+                    .child(crate::manager::repeat_selector(self.reminder_repeat, cx, {
+                        let view = view.clone();
+                        move |repeat, _: &mut gpui::Window, cx: &mut App| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.reminder_repeat = repeat;
+                                cx.notify();
+                            });
+                        }
+                    })),
             )
             .action(cx.tr("Cancel"), ButtonVariant::Ghost, close);
         for (label, at) in later_choices(Local::now()) {
@@ -96,9 +105,9 @@ impl ConversationView {
             dialog = dialog.action(cx.tr(label), ButtonVariant::Secondary, move |_, cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.close_message_popup(cx);
-                    let pane = view.pane;
+                    let (pane, repeat) = (view.pane, view.reminder_repeat);
                     view.log.update(cx, |log, cx| {
-                        log.remind(pane, id.clone(), summary.clone(), at, cx);
+                        log.remind(pane, id.clone(), summary.clone(), at, repeat, cx);
                     });
                 });
             });
@@ -119,9 +128,9 @@ impl ConversationView {
                     Some(at) => {
                         view.reminder_bad = false;
                         view.close_message_popup(cx);
-                        let pane = view.pane;
+                        let (pane, repeat) = (view.pane, view.reminder_repeat);
                         view.log.update(cx, |log, cx| {
-                            log.remind(pane, id.clone(), summary.clone(), at, cx);
+                            log.remind(pane, id.clone(), summary.clone(), at, repeat, cx);
                         });
                     }
                     None => {

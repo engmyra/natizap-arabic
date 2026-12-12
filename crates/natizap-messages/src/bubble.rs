@@ -183,7 +183,16 @@ fn render_bubble(
                 },
             )
         });
+    let double_click = {
+        let (view, bubble) = (view.clone(), bubble.clone());
+        move |event: &gpui::MouseDownEvent, _: &mut gpui::Window, cx: &mut App| {
+            if event.click_count == 2 {
+                let _ = view.update(cx, |view, cx| view.double_clicked(&bubble, cx));
+            }
+        }
+    };
     let message = div()
+        .on_mouse_down(MouseButton::Left, double_click)
         .max_w(relative(0.72))
         .flex()
         .flex_col()

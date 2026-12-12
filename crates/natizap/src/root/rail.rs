@@ -9,7 +9,7 @@ use natizap_calls::CallSettings;
 use natizap_contacts::{OwnProfile, OwnProfileClosed};
 use natizap_lock::LockSettings;
 use natizap_mcp::AgentSettings;
-use natizap_messages::ChatSettings;
+use natizap_messages::{ChatSettings, DownloadSettings};
 use natizap_notifications::FocusSettings;
 use natizap_notifications::NotificationSettings;
 use natizap_themes::ThemeSettings;
@@ -123,6 +123,12 @@ impl Root {
     /// Shows the settings over the chats: every feature's page, one
     /// category at a time.
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.open_settings_showing(None, cx);
+    }
+
+    /// Shows the settings with the category titled `shown` open, when
+    /// given: Privacy, for setting the password locked chats need.
+    pub(super) fn open_settings_showing(&mut self, shown: Option<&str>, cx: &mut Context<Self>) {
         let accounts = self.shared.accounts.clone();
         let (lock, focus) = (self.shared.lock.clone(), self.shared.focus.clone());
         let keep_running = self.shared.keep_running.clone();
@@ -149,7 +155,12 @@ impl Root {
             SettingsPage::new(
                 Icon::Chats,
                 "Chats",
-                cx.new(|cx| ChatSettings::new(messages, archived_hold, cx)),
+                cx.new(|cx| ChatSettings::new(messages.clone(), archived_hold, cx)),
+            ),
+            SettingsPage::new(
+                Icon::Download,
+                "Downloads",
+                cx.new(|cx| DownloadSettings::new(messages, cx)),
             ),
             SettingsPage::new(
                 Icon::Call,
@@ -187,7 +198,10 @@ impl Root {
                 cx.new(|cx| TraySettings::new(keep_running, cx)),
             ),
         ];
-        let settings = cx.new(|_| SettingsWindow::new(pages));
+        let settings = cx.new(|_| match shown {
+            Some(shown) => SettingsWindow::new_showing(pages, shown),
+            None => SettingsWindow::new(pages),
+        });
         cx.subscribe(&settings, |root, _, _: &SettingsClosed, cx| {
             root.settings = None;
             cx.notify();

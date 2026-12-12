@@ -124,6 +124,7 @@ impl Root {
                 title,
                 unread: 0,
                 muted: false,
+                locked: false,
             };
             let pane = self.focused_pane();
             self.messages
