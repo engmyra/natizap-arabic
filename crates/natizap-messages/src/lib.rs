@@ -15,6 +15,7 @@ mod export;
 mod extra_view;
 mod first_page;
 mod gifs;
+mod hold;
 mod i18n;
 mod items;
 mod keys;
@@ -51,11 +52,12 @@ mod voice;
 mod voice_view;
 mod zoom;
 
+pub use hold::ArchivedHold;
 pub use i18n::PT_BR;
 pub use keys::{FindInChat, hotkeys};
 pub use log::{
-    ForwardRequested, MessageLog, MessageRecord, MessageSent, OpenChat, Pane, ReminderDue,
-    StoredStatus, TypingLook,
+    ChatDownloadRule, ForwardRequested, MessageLog, MessageRecord, MessageSent, OpenChat, Pane,
+    ReminderDue, StoredStatus, TypingLook,
 };
 pub use overview::{ChatOverview, MediaTile, TileImage};
 pub use search_view::{MessageSearch, SearchHitOpened};

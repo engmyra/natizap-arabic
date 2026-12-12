@@ -57,6 +57,10 @@ pub(crate) struct Chat {
     pub(crate) favorite: bool,
     /// Locked on this computer: out of the list, behind the app lock.
     pub(crate) locked: bool,
+    /// Whether its files download on their own on this computer:
+    /// `None` follows the account setting, `Some(true)` always,
+    /// `Some(false)` never. Local only; nothing is sent to WhatsApp.
+    pub(crate) auto_download: Option<bool>,
 }
 
 impl Chat {
@@ -73,6 +77,7 @@ impl Chat {
             archived: false,
             favorite: false,
             locked: false,
+            auto_download: None,
             disappearing: None,
         }
     }
@@ -111,6 +116,7 @@ impl Chat {
         self.archived &= other.archived;
         self.favorite |= other.favorite;
         self.locked |= other.locked;
+        self.auto_download = self.auto_download.or(other.auto_download);
     }
 }
 
@@ -192,6 +198,8 @@ pub(crate) enum ChatChange {
     Favorites(Vec<ChatId>),
     /// Locked on this computer, or unlocked.
     Locked(ChatId, bool),
+    /// Its files download on their own, or follow the account setting.
+    AutoDownload(ChatId, Option<bool>),
 }
 
 /// What changed since the last [`ChatBook::take_dirty`], for persistence.
@@ -299,6 +307,9 @@ impl ChatBook {
             ChatChange::Archived(id, archived) => self.update(&id, |chat| chat.archived = archived),
             ChatChange::Favorites(ids) => self.set_favorites(&ids),
             ChatChange::Locked(id, locked) => self.update(&id, |chat| chat.locked = locked),
+            ChatChange::AutoDownload(id, on) => {
+                self.update(&id, |chat| chat.auto_download = on);
+            }
             ChatChange::Read(id, read) => self.update(&id, |chat| {
                 if read {
                     chat.unread = 0;

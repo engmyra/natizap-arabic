@@ -13,11 +13,16 @@ use natizap_ui::Tr as _;
 use natizap_ui::theme::{ActiveTheme as _, Theme};
 use natizap_ui::{Button, ButtonVariant, Icon, Switch, TextInput, fill};
 
-use crate::log::{AutoDownload, Backdrop, MessageLog, PhotoReading, SpeechLanguage, TypingLook};
+use crate::hold::ArchivedHold;
+use crate::log::{
+    AutoAge, AutoDownload, Backdrop, MessageLog, PhotoReading, SpeechLanguage, TypingLook,
+};
 
 /// Shows and changes how `log`'s conversation shows who is typing.
 pub struct ChatSettings {
     log: Entity<MessageLog>,
+    /// The app-wide hold on automatic downloads in archived chats.
+    hold: Entity<ArchivedHold>,
     /// The word of the quick reply being added.
     word: Entity<TextInput>,
     /// Its text.
@@ -31,12 +36,22 @@ impl std::fmt::Debug for ChatSettings {
 }
 
 impl ChatSettings {
-    /// Shows `log`'s chat settings.
-    pub fn new(log: Entity<MessageLog>, cx: &mut Context<Self>) -> Self {
+    /// Shows `log`'s chat settings, with the app-wide archived hold.
+    pub fn new(
+        log: Entity<MessageLog>,
+        hold: Entity<ArchivedHold>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&log, |_, _, cx| cx.notify()).detach();
+        cx.observe(&hold, |_, _, cx| cx.notify()).detach();
         let word = cx.new(|cx| TextInput::new("word", cx));
         let text = cx.new(|cx| TextInput::new("What it sends", cx));
-        Self { log, word, text }
+        Self {
+            log,
+            hold,
+            word,
+            text,
+        }
     }
 
     /// Buttons choosing the language voice notes are transcribed in.
@@ -71,12 +86,26 @@ impl ChatSettings {
         )
     }
 
-    /// A switch for each kind of media downloaded as soon as it shows.
+    /// The account switch, a switch for each kind of media downloaded
+    /// as soon as it shows, the age window, and the archived hold.
     fn auto_download(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
         let taken = self.log.read(cx).auto_download();
+        let hold = self.hold.clone();
+        let held = self.hold.read(cx).on();
         div()
             .flex()
             .flex_col()
+            .child(self.auto_switch(
+                (
+                    "auto-enabled",
+                    "Download files automatically",
+                    "In this account; a chat set to Always still downloads",
+                ),
+                taken.enabled,
+                |taken, on| taken.enabled = on,
+                theme,
+                cx,
+            ))
             .child(self.auto_switch(
                 ("auto-photos", "Photos", "Photos in chats"),
                 taken.photos,
@@ -94,14 +123,67 @@ impl ChatSettings {
             .child(self.auto_switch(
                 (
                     "auto-videos",
-                    "GIFs and short videos",
-                    "GIFs, video notes and short videos",
+                    "Videos",
+                    "GIFs, video notes and videos",
                 ),
                 taken.videos,
                 |taken, on| taken.videos = on,
                 theme,
                 cx,
             ))
+            .child(self.auto_switch(
+                ("auto-documents", "Documents", "Documents and other files"),
+                taken.documents,
+                |taken, on| taken.documents = on,
+                theme,
+                cx,
+            ))
+            .child(self.auto_switch(
+                ("auto-voice", "Voice notes", "Voice notes and audio files"),
+                taken.voice,
+                |taken, on| taken.voice = on,
+                theme,
+                cx,
+            ))
+            .child(setting(
+                cx.tr("Auto-download age"),
+                cx.tr(
+                    "Anything older than this waits until you open it, so scrolling back does not pull old files",
+                ),
+                self.age_choices(taken.age, cx),
+                theme,
+            ))
+            .child(setting(
+                cx.tr("No automatic downloads in archived chats"),
+                cx.tr("In every account; a chat set to Always still downloads"),
+                Switch::new("archived-hold", held).on_toggle(move |on, _, cx| {
+                    hold.update(cx, |hold, cx| hold.set(on, cx));
+                }),
+                theme,
+            ))
+    }
+
+    /// Buttons choosing how old a message may be and still download on
+    /// its own.
+    fn age_choices(&self, chosen: AutoAge, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .children(AutoAge::ALL.into_iter().map(|age| {
+                let log = self.log.clone();
+                Button::new(SharedString::from(format!("auto-age-{}", age.label())))
+                    .label(cx.tr(age.label()))
+                    .variant(ButtonVariant::Ghost)
+                    .selected(age == chosen)
+                    .on_click(move |_, _, cx| {
+                        log.update(cx, |log, cx| {
+                            let mut taken = log.auto_download();
+                            taken.age = age;
+                            log.set_auto_download(taken, cx);
+                        });
+                    })
+            }))
     }
 
     /// The row of one kind of media: its switch's `id`, `title` and
@@ -129,33 +211,33 @@ impl ChatSettings {
         )
     }
 
-    /// Asks for the folder downloads are copied into, then keeps it.
-    fn choose_copies_folder(&mut self, cx: &mut Context<Self>) {
+    /// Asks for the folder downloads go into, then keeps it.
+    fn choose_download_folder(&mut self, cx: &mut Context<Self>) {
         let log = self.log.downgrade();
         let picking = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(cx.tr("Copy downloads here").into()),
+            prompt: Some(cx.tr("Download into this folder").into()),
         });
         cx.spawn(async move |_, cx| {
             let folder = match picking.await {
                 Ok(Ok(Some(mut paths))) if !paths.is_empty() => paths.swap_remove(0),
                 Ok(Ok(_)) | Err(_) => return,
                 Ok(Err(error)) => {
-                    tracing::warn!(%error, "could not ask where to copy downloads");
+                    tracing::warn!(%error, "could not ask where to download");
                     return;
                 }
             };
-            let _ = log.update(cx, |log, cx| log.set_media_copies(Some(folder), cx));
+            let _ = log.update(cx, |log, cx| log.set_download_folder(Some(folder), cx));
         })
         .detach();
     }
 
-    /// Where downloads are copied, one folder per chat, and the way to
-    /// choose that folder or stop.
-    fn media_copies(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
-        let folder = self.log.read(cx).media_copies().map(Path::to_owned);
+    /// Where downloads go, one folder per chat, and the way to choose
+    /// that folder or stop.
+    fn download_folder(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
+        let folder = self.log.read(cx).download_folder().map(Path::to_owned);
         let detail: SharedString = match &folder {
             Some(folder) => folder.display().to_string().into(),
             None => cx
@@ -164,19 +246,19 @@ impl ChatSettings {
         };
         let stop = folder.is_some().then(|| {
             let log = self.log.clone();
-            Button::new("stop-copies")
+            Button::new("stop-download-folder")
                 .label(cx.tr("Stop"))
                 .variant(ButtonVariant::Ghost)
                 .on_click(move |_, _, cx| {
-                    log.update(cx, |log, cx| log.set_media_copies(None, cx));
+                    log.update(cx, |log, cx| log.set_download_folder(None, cx));
                 })
         });
-        let choose = Button::new("choose-copies")
+        let choose = Button::new("choose-download-folder")
             .label(cx.tr("Choose folder…"))
             .variant(ButtonVariant::Secondary)
-            .on_click(cx.listener(|this, _, _, cx| this.choose_copies_folder(cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.choose_download_folder(cx)));
         setting(
-            cx.tr("Keep a copy in a folder"),
+            cx.tr("Download folder"),
             detail,
             div().flex().gap_2().children(stop).child(choose),
             theme,
@@ -343,7 +425,7 @@ impl Render for ChatSettings {
                     .child(cx.tr("What is off downloads when you click it.")),
             )
             .child(self.auto_download(theme, cx))
-            .child(self.media_copies(theme, cx))
+            .child(self.download_folder(theme, cx))
             .child(heading(cx.tr("Voice notes"), theme))
             .child(setting(
                 cx.tr("Language"),

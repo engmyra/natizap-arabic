@@ -5,6 +5,8 @@ use natizap_ui::Catalog;
 /// The translations of this crate's text.
 pub const PT_BR: Catalog = &[
     ("Calendar", "Agenda"),
+    ("Pick a day and time", "Escolher dia e horário"),
+    ("Add at this time", "Adicionar neste horário"),
     (
         "Add an event: “Dentist Friday 2pm”",
         "Novo evento: “Dentista sexta 14h”",

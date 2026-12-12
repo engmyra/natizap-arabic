@@ -33,6 +33,7 @@ use natizap_lock::AppLock;
 use natizap_notifications::Focus;
 use natizap_spelling::Spelling;
 use natizap_themes::ThemeBook;
+use natizap_tray::KeepRunning;
 use natizap_ui::{
     Assets, Gallery, bind_hotkeys, bind_text_input_keys, load_fonts, titlebar_options,
 };
@@ -249,6 +250,9 @@ fn shared(data_dir: &Path, executable: &Path, cx: &mut App) -> Shared {
         lock: cx.new(|cx| AppLock::new(data_dir.join("lock.conf"), cx)),
         focus: cx.new(|cx| Focus::new(data_dir.join("focus.conf"), cx)),
         layout: cx.new(|_| Layout::new(Layout::path_in(data_dir))),
+        keep_running: cx.new(|_| KeepRunning::new(data_dir.join("tray.conf"))),
+        archived_hold: cx
+            .new(|_| natizap_messages::ArchivedHold::new(data_dir.join("autodownload.conf"))),
     }
 }
 

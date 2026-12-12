@@ -55,9 +55,9 @@ impl ConversationView {
         let summary = summary(bubble, cx);
         let theme = *cx.theme();
         let hint = if self.reminder_bad {
-            "That is not a future date and time. Write it like 2026-12-31 09:00."
+            "That is not a future date and time. Pick one on the calendar, or write it like 2026-12-31 09:00."
         } else {
-            "Or write a date and time, like 2026-12-31 09:00, then pick Custom."
+            "Pick a day and time, or write one like 2026-12-31 09:00, then pick Custom."
         };
         let mut dialog = AlertDialog::new(cx.tr("Remind me of this message"), close.clone())
             .description(cx.tr("natizap tells you, even with the window closed."))
@@ -66,6 +66,7 @@ impl ConversationView {
                     .flex()
                     .flex_col()
                     .gap_1()
+                    .child(self.reminder_picker.clone())
                     .child(
                         div()
                             .px_3()
@@ -106,7 +107,15 @@ impl ConversationView {
         dialog.action(cx.tr("Custom…"), ButtonVariant::Primary, move |_, cx| {
             let _ = view.update(cx, |view, cx| {
                 let typed = view.reminder_at.read(cx).text().trim().to_owned();
-                match custom_time(&typed, Local::now()) {
+                let picked = if typed.is_empty() {
+                    view.reminder_picker
+                        .read(cx)
+                        .timestamp()
+                        .filter(|at| *at > Local::now().timestamp())
+                } else {
+                    custom_time(&typed, Local::now())
+                };
+                match picked {
                     Some(at) => {
                         view.reminder_bad = false;
                         view.close_message_popup(cx);

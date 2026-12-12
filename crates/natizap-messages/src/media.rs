@@ -12,6 +12,12 @@ use crate::message::Message;
 pub(crate) struct Fetch {
     pub(crate) message_id: String,
     pub(crate) kind: ContentKind,
+    /// When its message was sent, in Unix seconds: the automatic
+    /// download age window reads it.
+    pub(crate) sent_at: i64,
+    /// Whether it opens only once: it never lands in the chosen
+    /// download folder, and its file goes when it is closed.
+    pub(crate) view_once: bool,
     pub(crate) media: Media,
     /// The message it came in, to ask for it again once its link expired.
     pub(crate) origin: MediaOrigin,
@@ -23,6 +29,8 @@ impl Fetch {
         Some(Self {
             message_id: message.id.clone(),
             kind: message.kind,
+            sent_at: message.sent_at,
+            view_once: message.view_once.is_some(),
             media: message.media.clone()?,
             origin: MediaOrigin {
                 chat: message.chat.clone(),
@@ -75,62 +83,32 @@ impl Fetch {
     }
 }
 
-/// Videos this small are fetched on sight when they have no preview of
-/// their own, as the phone fetches media on Wi-Fi: a still is then taken
-/// from the video, else it would show as an empty frame.
-const SMALL_VIDEO: u64 = 16 * 1024 * 1024;
-
-/// Photos and stickers are fetched as soon as they are on screen, as the
-/// phone does, and so are GIFs and small videos that came without any
-/// preview;
-/// everything else waits for a click. Files whose link expired are not
-/// tried: they would fail, and each failure makes the client ask WhatsApp
-/// for a new media connection, which it rate-limits for the account.
+/// Every attachment on screen is a candidate to fetch on sight; whether
+/// it starts is the automatic download decision's to make (the chat's
+/// switch, the account's, the archived hold, the age window and the
+/// size limit), where the thread is shown. Files whose link expired are
+/// not tried: they would fail, and each failure makes the client ask
+/// WhatsApp for a new media connection, which it rate-limits for the
+/// account. What opens only once waits for its click.
 pub(crate) fn fetch_on_sight(messages: &[Message]) -> Vec<Fetch> {
     messages
         .iter()
-        // What opens only once waits for its click.
         .filter(|message| message.view_once.is_none())
         .filter(|message| !message.media.as_ref().is_some_and(Media::link_expired))
-        .filter(|message| match message.kind {
-            ContentKind::Photo | ContentKind::Sticker => true,
-            ContentKind::Video => {
-                is_small_and_unseen(message) || is_small_gif(message) || is_small_note(message)
-            }
-            _ => false,
+        .filter(|message| {
+            matches!(
+                message.kind,
+                ContentKind::Photo
+                    | ContentKind::Sticker
+                    | ContentKind::Video
+                    | ContentKind::Document
+                    | ContentKind::VoiceMessage
+                    | ContentKind::Audio
+            )
         })
         .filter(|message| on_disk(message.media_file.as_deref()).is_none())
         .filter_map(Fetch::of)
         .collect()
-}
-
-/// A GIF small enough to fetch on sight, as the phone does, so it plays
-/// as soon as it shows.
-fn is_small_gif(message: &Message) -> bool {
-    message
-        .media
-        .as_ref()
-        .is_some_and(|media| media.gif && media.size.is_some_and(|size| size <= SMALL_VIDEO))
-}
-
-/// A video note small enough to fetch on sight, so it plays at a click.
-fn is_small_note(message: &Message) -> bool {
-    message
-        .media
-        .as_ref()
-        .is_some_and(|media| media.round && media.size.is_some_and(|size| size <= SMALL_VIDEO))
-}
-
-/// A small video with nothing to show for it: no still taken, no preview
-/// in the message and no sharper preview to download apart.
-fn is_small_and_unseen(message: &Message) -> bool {
-    let Some(media) = &message.media else {
-        return false;
-    };
-    on_disk(message.media_poster.as_deref()).is_none()
-        && media.thumbnail.is_none()
-        && media.hd_thumbnail.is_none()
-        && media.size.is_some_and(|size| size <= SMALL_VIDEO)
 }
 
 /// A video on screen that has no still yet, and where to get one.
@@ -232,6 +210,8 @@ mod tests {
         Fetch {
             message_id: "3EB0:ab/c".into(),
             kind,
+            sent_at: 0,
+            view_once: false,
             media: Media {
                 mime: mime.map(str::to_owned),
                 file_name: name.map(str::to_owned),
@@ -247,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn fetches_gifs_on_sight_but_not_large_videos() {
+    fn every_attachment_is_a_candidate_on_sight() {
         let video = |id: &str, gif: bool| {
             let mut message = crate::testing::text_message(id, 1, false, "");
             message.kind = ContentKind::Video;
@@ -264,7 +244,7 @@ mod tests {
             .into_iter()
             .map(|fetch| fetch.message_id)
             .collect();
-        assert_eq!(fetched, ["gif"]);
+        assert_eq!(fetched, ["gif", "clip"]);
     }
 
     #[test]

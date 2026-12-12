@@ -70,7 +70,7 @@ settings and the alert words that notify even in muted chats, `focus.conf` for D
 day's status updates and `media/status/` for their files, `calls.db` for
 the call history, `calendar.db` for the calendar's events and the plans
 waiting to be added, `channels.db` for the channels followed and their
-latest posts, `communities.db` for the communities and their groups, `mcp.conf` for what AI agents may do, `lock.conf` for the app lock's password (kept only as a slow hash) and when it locks, `layout.conf` for the sizes the user dragged the window's parts to and the spaces the chat area holds, their panes and the chats each holds
+latest posts, `communities.db` for the communities and their groups, `mcp.conf` for what AI agents may do, `lock.conf` for the app lock's password (kept only as a slow hash) and when it locks, `tray.conf` for whether closing leaves natizap in the tray, `autodownload.conf` for the app-wide hold on automatic downloads in archived chats, `layout.conf` for the sizes the user dragged the window's parts to and the spaces the chat area holds, their panes and the chats each holds
 as tabs, `backup.conf` for where and how often backups go, `models/` for the speech model voice notes are transcribed, dictation written down and calls captioned with, the models photos are read with for search and the ones messages are translated with (each downloaded
 once, when the user agrees), `dictionaries/` for the spelling
 dictionaries the system lacks and `spelling.txt` for the words the user
@@ -182,7 +182,7 @@ hands to `MessageLog::file_calls` so each shows in its chat. The calls'
 on with the window closed; its `CallRang` opens a closed window. The
 conversation emits `CallRequested` from its header, voice or video,
 which the binary answers with `CallDesk::place`. The binary draws the
-desk's `CallBar` in the middle of the window's title strip and its `RingCard`
+desk's `CallBar` floating over the chats column, above its Search box, and its `RingCard`
 over the corner, and places the call as `CallDesk::layout` arranges it: the
 `CallStage` docked over the chat (`CallDesk::docked_height`) or filling
 the chat's area, or the `VideoPanel` floating over the window; the bar's
@@ -473,8 +473,8 @@ Keep this table current when a crate is added, renamed or removed.
   decorations to the client. The main window has no title bar
   (`bare_window_frame`): the rail, headed by natizap's mark, the side
   column and the conversation header reach its top, and a `title_strip`
-  floats over the chat area — its call bar over the chats — moving the
-  window and holding its buttons. Other windows keep a title bar
+  floats over the chat area, moving the window and holding its buttons;
+  on Windows it replaces the system's title bar, in the theme's colour. Other windows keep a title bar
   (`window_frame`).
 
 ## Workspace conventions

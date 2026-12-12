@@ -21,6 +21,8 @@ pub(super) enum ChatPopup {
     Menu(ChatId, Point<Pixels>),
     /// Asking before something that cannot be taken back.
     Asking(ChatId, Question),
+    /// The "Download files automatically" submenu, where the menu was.
+    Download(ChatId, Point<Pixels>),
     /// Saying why one more chat cannot be pinned.
     PinLimit,
 }
@@ -97,6 +99,10 @@ impl ChatListView {
             ChatPopup::Asking(chat, question) => {
                 ask(*question, row(chat, cx)?, cx).into_any_element()
             }
+            ChatPopup::Download(chat, at) => self
+                .download_menu(&row(chat, cx)?, cx)
+                .at(*at)
+                .into_any_element(),
             ChatPopup::PinLimit => pin_limit(cx).into_any_element(),
         })
     }
@@ -212,10 +218,54 @@ impl ChatListView {
                 act(ChatAction::MarkRead(false)),
             )
         };
+        menu = menu.action(Icon::Download, cx.tr("Download files automatically"), {
+            let (view, row) = (view.clone(), row.clone());
+            move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    let at = match this.popup {
+                        Some(ChatPopup::Menu(_, at)) => at,
+                        _ => Point::default(),
+                    };
+                    this.popup = Some(ChatPopup::Download(row.id.clone(), at));
+                    cx.notify();
+                });
+            }
+        });
         if !self.labels.all.is_empty() {
             menu = self.label_menu_items(menu.separator(), row, cx);
         }
         self.lasting(menu.separator(), row, cx)
+    }
+
+    /// Whether this chat's files download on their own: the account
+    /// setting's way, always, or never; a tick on the one in force.
+    fn download_menu(&self, row: &ChatRow, cx: &mut Context<Self>) -> Menu {
+        let view = cx.weak_entity();
+        let mut menu = Menu::new().on_dismiss({
+            let view = view.clone();
+            move |_, cx| {
+                let _ = view.update(cx, ChatListView::close_popup);
+            }
+        });
+        for (label, on) in [
+            ("Default", None),
+            ("Always", Some(true)),
+            ("Never", Some(false)),
+        ] {
+            let text = if row.auto_download == on {
+                format!("✓ {}", cx.tr(label))
+            } else {
+                cx.tr(label).to_owned()
+            };
+            let (view, row) = (view.clone(), row.clone());
+            menu = menu.action(Icon::Download, text, move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.close_popup(cx);
+                    this.list.read(cx).set_auto_download(&row, on);
+                });
+            });
+        }
+        menu
     }
 
     /// Muting the chat, and letting it through Do Not Disturb, or no

@@ -13,6 +13,7 @@ use natizap_messages::ChatSettings;
 use natizap_notifications::FocusSettings;
 use natizap_notifications::NotificationSettings;
 use natizap_themes::ThemeSettings;
+use natizap_tray::TraySettings;
 use natizap_ui::theme::ActiveTheme as _;
 use natizap_ui::{
     Button, ButtonVariant, Icon, RAIL_AVATAR, Rail, SettingsClosed, SettingsPage, SettingsWindow,
@@ -124,6 +125,8 @@ impl Root {
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
         let accounts = self.shared.accounts.clone();
         let (lock, focus) = (self.shared.lock.clone(), self.shared.focus.clone());
+        let keep_running = self.shared.keep_running.clone();
+        let archived_hold = self.shared.archived_hold.clone();
         let (notifier, messages, themes, desk, mcp, backups) = (
             self.notifier.clone(),
             self.messages.clone(),
@@ -146,7 +149,7 @@ impl Root {
             SettingsPage::new(
                 Icon::Chats,
                 "Chats",
-                cx.new(|cx| ChatSettings::new(messages, cx)),
+                cx.new(|cx| ChatSettings::new(messages, archived_hold, cx)),
             ),
             SettingsPage::new(
                 Icon::Call,
@@ -177,6 +180,11 @@ impl Root {
                 Icon::Lock,
                 "Privacy",
                 cx.new(|cx| LockSettings::new(lock, cx)),
+            ),
+            SettingsPage::new(
+                Icon::Tray,
+                "Tray",
+                cx.new(|cx| TraySettings::new(keep_running, cx)),
             ),
         ];
         let settings = cx.new(|_| SettingsWindow::new(pages));

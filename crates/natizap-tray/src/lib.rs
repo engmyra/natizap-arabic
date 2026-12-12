@@ -11,6 +11,7 @@ use natizap_ui::theme::Theme;
 use natizap_ui::{Tr as _, app_icon};
 
 mod i18n;
+mod keep;
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod platform;
@@ -19,6 +20,7 @@ mod platform;
 mod platform;
 
 pub use i18n::PT_BR;
+pub use keep::{KeepRunning, TraySettings};
 
 /// The app icon, drawn into the tray at this side.
 const SIDE: u32 = 64;

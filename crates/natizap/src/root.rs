@@ -15,7 +15,7 @@ use natizap_chats::{
 use natizap_contacts::{OwnProfile, ProfilePanel};
 use natizap_groups::CommunityBook;
 use natizap_mcp::AgentActivity;
-use natizap_messages::{ConversationView, ForwardRequested, MessageLog};
+use natizap_messages::{ChatDownloadRule, ConversationView, ForwardRequested, MessageLog};
 use natizap_notifications::{FocusBadge, Notifier};
 use natizap_profiles::ProfilePictures;
 use natizap_protocol::{ChatId, PersonName, Protocol};
@@ -226,6 +226,7 @@ impl Root {
         .detach();
         Self::forward_through_picker(messages, &chats, pictures, window, cx);
         Self::share_names(&chats, messages, cx);
+        Self::share_download_rules(&chats, messages, cx);
         Self::follow_list_menu(&chat_list, &chats, messages, cx);
         Self::feed_notifier(&notifier, &chats, messages, window, cx);
         Self::follow_calendar(&calendar, &chats, cx);
@@ -382,6 +383,44 @@ impl Root {
         .detach();
     }
 
+    /// Hands every chat's automatic download rule to the conversation,
+    /// whenever the list changes: the chat's own switch and whether it
+    /// is archived, by every address it is known by.
+    fn share_download_rules(
+        chats: &Entity<ChatList>,
+        messages: &Entity<MessageLog>,
+        cx: &mut Context<Self>,
+    ) {
+        let messages = messages.clone();
+        let mut shared: Option<Arc<HashMap<ChatId, ChatDownloadRule>>> = None;
+        cx.observe(chats, move |_, chats, cx| {
+            let list = chats.read(cx);
+            let mut rules: HashMap<ChatId, ChatDownloadRule> = HashMap::new();
+            for (rows, archived) in [
+                (list.rows(), false),
+                (list.archived(), true),
+                (list.locked(), false),
+            ] {
+                for row in rows.iter() {
+                    let rule = ChatDownloadRule {
+                        auto: row.auto_download,
+                        archived,
+                    };
+                    for address in row.addresses.iter().chain([&row.id]) {
+                        rules.insert(address.clone(), rule);
+                    }
+                }
+            }
+            if shared.as_ref().is_some_and(|shared| **shared == rules) {
+                return;
+            }
+            let rules = Arc::new(rules);
+            shared = Some(Arc::clone(&rules));
+            messages.update(cx, |log, cx| log.set_chat_rules(rules, cx));
+        })
+        .detach();
+    }
+
     /// Shows `row`'s chat in the list and the conversation.
     fn open_chat(&mut self, row: &ChatRow, cx: &mut Context<Self>) {
         // The profile beside the conversation was of the chat left behind.
@@ -451,36 +490,23 @@ impl Render for Root {
         {
             return call;
         }
-        // The call sits in the title strip, in its middle, rather than in
-        // a second bar of its own.
-        let title = div()
-            .w_full()
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .children(connection_note(self.session.read(cx).state(), theme, cx))
-                    .children(self.space_row(theme, cx))
-                    .when(locked.is_none(), |title| {
-                        title
-                            .child(self.shared.updater.clone())
-                            .child(self.agents.clone())
-                            .child(self.focus_badge.clone())
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .px_4()
-                    .flex()
-                    .justify_center()
-                    .child(self.call_views.bar.clone()),
-            );
+        // The call bar floats over the chats column (see `places`), not
+        // in the title strip.
+        let title = div().w_full().flex().items_center().child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_3()
+                .children(connection_note(self.session.read(cx).state(), theme, cx))
+                .children(self.space_row(theme, cx))
+                .when(locked.is_none(), |title| {
+                    title
+                        .child(self.shared.updater.clone())
+                        .child(self.agents.clone())
+                        .child(self.focus_badge.clone())
+                }),
+        );
         let strip = title_strip(window, cx, title, theme);
         let opening = self.opening_layer(cx);
         // The splash leaves the window's buttons over it, so a window that

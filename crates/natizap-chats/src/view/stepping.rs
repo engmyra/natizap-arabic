@@ -142,6 +142,7 @@ mod tests {
             verified: false,
             business: false,
             disappearing: None,
+            auto_download: None,
         }
     }
 

@@ -59,6 +59,9 @@ pub struct ChatRow {
     pub(crate) business: bool,
     /// How long new messages last, when they disappear.
     pub disappearing: Option<Disappearing>,
+    /// Whether its files download on their own: `None` follows the
+    /// account setting, `Some(true)` always, `Some(false)` never.
+    pub auto_download: Option<bool>,
 }
 
 impl ChatRow {
@@ -123,6 +126,7 @@ impl ChatRow {
             looked_up: book.looked_up(chat, aliases),
             business: book.business(chat, aliases),
             disappearing: chat.disappearing.and_then(Disappearing::from_seconds),
+            auto_download: chat.auto_download,
         }
     }
 }
@@ -356,6 +360,12 @@ impl ChatList {
     /// account's other devices keep their own.
     pub fn set_locked(&self, row: &ChatRow, locked: bool) {
         self.send(Input::Change(ChatChange::Locked(row.id.clone(), locked)));
+    }
+
+    /// Sets whether `row`'s files download on their own on this
+    /// computer: `None` follows the account setting.
+    pub fn set_auto_download(&self, row: &ChatRow, on: Option<bool>) {
+        self.send(Input::Change(ChatChange::AutoDownload(row.id.clone(), on)));
     }
 
     /// Unlocks every locked chat, for when the app lock goes and nothing

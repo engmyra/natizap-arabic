@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AppContext as _, ClipboardItem, Context, Image, ImageFormat, Task};
 use natizap_playback::save_poster;
-use natizap_protocol::{ActionError, ChatId, ContentKind, Received};
+use natizap_protocol::{ActionError, ContentKind, Received};
 
 use super::{Input, MessageLog, SoundReady};
 use crate::first_page;
@@ -20,8 +20,11 @@ type Downloaded = (Vec<u8>, Option<String>);
 /// What to do with an attachment once it is on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Then {
-    /// Nothing: it was fetched to be shown.
+    /// Nothing: it was fetched on its own, to be shown.
     Keep,
+    /// Nothing, but the reader pressed for it: it downloads whatever
+    /// the automatic rules say, size, age and switches alike.
+    Manual,
     /// Open it, as a click on it asked.
     Open,
     /// Copy it to where the user chose.
@@ -43,7 +46,7 @@ impl MessageLog {
     /// Downloads a photo to be shown large, if it is not here yet.
     pub(crate) fn download(&mut self, fetch: Fetch, cx: &mut Context<Self>) {
         if self.saved_file(&fetch).is_none() {
-            self.fetch(fetch, Then::Keep, cx);
+            self.fetch(fetch, Then::Manual, cx);
         }
     }
 
@@ -113,7 +116,7 @@ impl MessageLog {
         cx: &mut Context<Self>,
     ) {
         match then {
-            Then::Keep => {}
+            Then::Keep | Then::Manual => {}
             Then::Open => Self::reveal(kind, message_id, file, cx),
             Then::ShowInFolder => cx.reveal_path(&file),
             Then::OpenExternal => cx.open_with_system(&file),
@@ -145,7 +148,9 @@ impl MessageLog {
 
     /// Where `fetch`'s attachment was downloaded to, once it was.
     pub(crate) fn saved_file(&self, fetch: &Fetch) -> Option<PathBuf> {
-        Some(fetch.path_in(&self.media_dir)).filter(|path| path.exists())
+        Some(fetch.path_in(&self.media_dir))
+            .filter(|path| path.exists())
+            .or_else(|| self.in_download_folder(fetch))
     }
 
     /// Sound plays in its bubble; other files open in the system's app for
@@ -208,8 +213,7 @@ impl MessageLog {
         }
         self.fetching.insert(fetch.message_id.clone(), vec![then]);
         let retry = background.then(|| fetch.clone());
-        let path = fetch.path_in(&self.media_dir);
-        let copy = (fetch.origin.chat.clone(), fetch.save_name());
+        let path = self.download_target(&fetch);
         let protocol = self.protocol.read(cx);
         // An expired link cannot serve the file; the phone that sent it is
         // asked to upload it again, as a tap does in the phone app.
@@ -259,7 +263,7 @@ impl MessageLog {
                     return;
                 }
                 match saved {
-                    Ok(direct_path) => log.saved(kind, &message_id, &path, direct_path, copy, cx),
+                    Ok(direct_path) => log.saved(kind, &message_id, &path, direct_path, cx),
                     // Stays in `fetching` so a failing file is not retried on
                     // every refresh, until the connection comes back; what
                     // waited on it is dropped.
@@ -296,8 +300,7 @@ impl MessageLog {
         cx.notify();
     }
 
-    /// Files message `message_id`'s attachment, downloaded to `path` from
-    /// `chat`, copies it out under `name` when the user asked for copies,
+    /// Files message `message_id`'s attachment, downloaded to `path`,
     /// and does what waited on it.
     fn saved(
         &mut self,
@@ -305,10 +308,8 @@ impl MessageLog {
         message_id: &str,
         path: &Path,
         direct_path: Option<String>,
-        (chat, name): (ChatId, String),
         cx: &mut Context<Self>,
     ) {
-        self.copy_out(&chat, kind, &name, path, cx);
         let waiting = self.fetching.remove(message_id).unwrap_or_default();
         self.send_input(Input::from(MessageChange::MediaSaved {
             message_id: message_id.to_owned(),

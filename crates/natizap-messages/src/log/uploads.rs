@@ -44,6 +44,8 @@ impl MessageLog {
                         let kept = Fetch {
                             message_id: id.clone(),
                             kind: outgoing.kind,
+                            sent_at: 0,
+                            view_once: false,
                             media: describe(&outgoing),
                             origin: MediaOrigin {
                                 chat: origin_chat,

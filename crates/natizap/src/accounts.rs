@@ -14,12 +14,13 @@ use natizap_groups::CommunityBook;
 use natizap_layout::Layout;
 use natizap_lock::AppLock;
 use natizap_mcp::McpServer;
-use natizap_messages::ReminderDue;
+use natizap_messages::{ArchivedHold, ReminderDue};
 use natizap_notifications::{Focus, Notifier};
 use natizap_profiles::ProfilePictures;
 use natizap_session::SessionState;
 use natizap_spelling::Spelling;
 use natizap_themes::ThemeBook;
+use natizap_tray::KeepRunning;
 use natizap_ui::HotkeyGroup;
 use natizap_update::Updater;
 
@@ -47,6 +48,11 @@ pub(crate) struct Shared {
     pub(crate) focus: Entity<Focus>,
     /// The sizes the user gave the window's parts.
     pub(crate) layout: Entity<Layout>,
+    /// Whether closing the window leaves natizap in the tray.
+    pub(crate) keep_running: Entity<KeepRunning>,
+    /// The hold on automatic downloads in archived chats, every
+    /// account alike.
+    pub(crate) archived_hold: Entity<ArchivedHold>,
 }
 
 /// One account natizap runs: its folder and its features.
@@ -72,7 +78,7 @@ impl Account {
             status,
             calls,
             calendar,
-        } = Stores::new(path, models, cx);
+        } = Stores::new(path, models, shared.archived_hold.clone(), cx);
         let pictures =
             cx.new(|cx| ProfilePictures::new(protocol.clone(), path.join("avatars"), cx));
         let notifier = cx.new(|cx| Notifier::new(&protocol, path.join("notifications.conf"), cx));

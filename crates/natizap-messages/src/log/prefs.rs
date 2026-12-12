@@ -68,58 +68,161 @@ impl SpeechLanguage {
     }
 }
 
-/// Which media downloads as soon as it shows in a chat; the rest waits for
-/// a click, as the phone's automatic download settings do.
+/// How old a message may be and still download on its own; anything
+/// older waits until the reader opens it, so scrolling back does not
+/// pull old files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum AutoAge {
+    /// Only messages that arrive while natizap runs.
+    NewOnly,
+    /// Sent in the last day.
+    Day,
+    /// Sent in the last week.
+    Week,
+    /// Sent in the last month.
+    Month,
+    /// However old.
+    #[default]
+    NoLimit,
+}
+
+impl AutoAge {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::NewOnly,
+        Self::Day,
+        Self::Week,
+        Self::Month,
+        Self::NoLimit,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::NewOnly => "new",
+            Self::Day => "day",
+            Self::Week => "week",
+            Self::Month => "month",
+            Self::NoLimit => "all",
+        }
+    }
+
+    /// How the settings name it.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::NewOnly => "New messages only",
+            Self::Day => "Last day",
+            Self::Week => "Last week",
+            Self::Month => "Last month",
+            Self::NoLimit => "No limit",
+        }
+    }
+
+    /// Whether a message sent at `sent_at` (Unix seconds) is young
+    /// enough at `now`, natizap having opened at `opened_at`.
+    pub(crate) fn takes(self, sent_at: i64, now: i64, opened_at: i64) -> bool {
+        let span = match self {
+            // A little grace, for a message sent as natizap opened.
+            Self::NewOnly => return sent_at >= opened_at - 300,
+            Self::Day => 24 * 60 * 60,
+            Self::Week => 7 * 24 * 60 * 60,
+            Self::Month => 30 * 24 * 60 * 60,
+            Self::NoLimit => return true,
+        };
+        sent_at >= now - span
+    }
+}
+
+/// Files larger than this never download on their own; a press fetches
+/// them whatever their size.
+pub(crate) const AUTO_SIZE_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// Whether this account's media downloads as soon as it shows, and which
+/// kinds; the rest waits for a click, as the phone's automatic download
+/// settings do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AutoDownload {
+    /// The account's own switch: off, nothing starts by itself in a
+    /// chat that follows the account setting.
+    pub(crate) enabled: bool,
     /// Photos.
     pub(crate) photos: bool,
     /// Stickers.
     pub(crate) stickers: bool,
     /// GIFs, video notes and short videos with nothing else to show.
     pub(crate) videos: bool,
+    /// Documents and other files.
+    pub(crate) documents: bool,
+    /// Voice notes and audio files.
+    pub(crate) voice: bool,
+    /// How old a message may be and still start on its own.
+    pub(crate) age: AutoAge,
 }
 
 impl Default for AutoDownload {
     fn default() -> Self {
         Self {
+            enabled: true,
             photos: true,
             stickers: true,
             videos: true,
+            documents: false,
+            voice: false,
+            age: AutoAge::default(),
         }
     }
 }
 
 impl AutoDownload {
-    /// Whether media of `kind` downloads as soon as it shows.
+    /// Whether media of `kind` downloads as soon as it shows, in a chat
+    /// that follows the account setting.
     pub(crate) fn takes(self, kind: ContentKind) -> bool {
-        match kind {
-            ContentKind::Photo => self.photos,
-            ContentKind::Sticker => self.stickers,
-            ContentKind::Video => self.videos,
-            _ => false,
-        }
+        self.enabled
+            && match kind {
+                ContentKind::Photo => self.photos,
+                ContentKind::Sticker => self.stickers,
+                ContentKind::Video => self.videos,
+                ContentKind::Document => self.documents,
+                ContentKind::VoiceMessage | ContentKind::Audio => self.voice,
+                _ => false,
+            }
     }
 
     fn parse(value: &str) -> Self {
-        let kinds: Vec<&str> = value.split(',').map(str::trim).collect();
+        // `off` first means the account switch is off; the kinds after
+        // it are kept for when it comes back on. A file from before the
+        // switch existed names only kinds, and means on.
+        let (enabled, kinds) = match value.strip_prefix("off") {
+            Some(rest) => (false, rest.trim_start_matches(',')),
+            None => (true, value),
+        };
+        let kinds: Vec<&str> = kinds.split(',').map(str::trim).collect();
         Self {
+            enabled,
             photos: kinds.contains(&"photos"),
             stickers: kinds.contains(&"stickers"),
             videos: kinds.contains(&"videos"),
+            documents: kinds.contains(&"documents"),
+            voice: kinds.contains(&"voice"),
+            age: AutoAge::default(),
         }
     }
 
     fn key(self) -> String {
-        [
-            (self.photos, "photos"),
-            (self.stickers, "stickers"),
-            (self.videos, "videos"),
-        ]
-        .into_iter()
-        .filter_map(|(on, name)| on.then_some(name))
-        .collect::<Vec<_>>()
-        .join(",")
+        let mut parts: Vec<&str> = Vec::new();
+        if !self.enabled {
+            parts.push("off");
+        }
+        parts.extend(
+            [
+                (self.photos, "photos"),
+                (self.stickers, "stickers"),
+                (self.videos, "videos"),
+                (self.documents, "documents"),
+                (self.voice, "voice"),
+            ]
+            .into_iter()
+            .filter_map(|(on, name)| on.then_some(name)),
+        );
+        parts.join(",")
     }
 }
 
@@ -174,8 +277,14 @@ impl ChatPrefs {
             spell_check: value("spelling").is_none_or(|value| value != "off"),
             photo_text: value("photo_text").is_some_and(|value| value == "on"),
             // Everything, as before the setting existed, until it is written.
-            auto_download: value("autodownload")
-                .map_or_else(AutoDownload::default, |value| AutoDownload::parse(&value)),
+            auto_download: {
+                let mut taken = value("autodownload")
+                    .map_or_else(AutoDownload::default, |value| AutoDownload::parse(&value));
+                taken.age = value("autodownload_age")
+                    .and_then(|value| AutoAge::ALL.into_iter().find(|age| age.key() == value))
+                    .unwrap_or_default();
+                taken
+            },
             media_copies: value("media_copies")
                 .filter(|folder| !folder.is_empty())
                 .map(PathBuf::from),
@@ -185,7 +294,7 @@ impl ChatPrefs {
     /// The file's text.
     pub(super) fn format(&self) -> String {
         format!(
-            "typing={}\nbackdrop={}\nundo={}\nspeech={}\nspelling={}\nphoto_text={}\nautodownload={}\nmedia_copies={}\n",
+            "typing={}\nbackdrop={}\nundo={}\nspeech={}\nspelling={}\nphoto_text={}\nautodownload={}\nautodownload_age={}\nmedia_copies={}\n",
             self.typing.key(),
             self.backdrop.key(),
             if self.undo_send { "on" } else { "off" },
@@ -193,6 +302,7 @@ impl ChatPrefs {
             if self.spell_check { "on" } else { "off" },
             if self.photo_text { "on" } else { "off" },
             self.auto_download.key(),
+            self.auto_download.age.key(),
             self.media_copies
                 .as_deref()
                 .map_or_else(String::new, |folder| folder.display().to_string()),
@@ -214,9 +324,13 @@ mod tests {
             spell_check: false,
             photo_text: true,
             auto_download: AutoDownload {
+                enabled: false,
                 photos: false,
                 stickers: true,
                 videos: false,
+                documents: true,
+                voice: false,
+                age: AutoAge::Week,
             },
             media_copies: Some(PathBuf::from("/home/ana/WhatsApp files=all")),
         };
@@ -238,9 +352,13 @@ mod tests {
         // Every kind turned off is kept as such, not read back as the default.
         let none = ChatPrefs {
             auto_download: AutoDownload {
+                enabled: true,
                 photos: false,
                 stickers: false,
                 videos: false,
+                documents: false,
+                voice: false,
+                age: AutoAge::default(),
             },
             ..ChatPrefs::default()
         };

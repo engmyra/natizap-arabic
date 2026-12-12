@@ -11,7 +11,9 @@ use natizap_protocol::ChatId;
 use natizap_ui::i18n::day_label;
 use natizap_ui::motion::rise_in;
 use natizap_ui::theme::{ActiveTheme as _, DISPLAY_FONT, Theme};
-use natizap_ui::{Button, ButtonSize, ButtonVariant, Icon, Submitted, TextInput, Tr as _, fill};
+use natizap_ui::{
+    Button, ButtonSize, ButtonVariant, DateTimePicker, Icon, Submitted, TextInput, Tr as _, fill,
+};
 
 use crate::calendar::Calendar;
 use crate::detect::Suggestion;
@@ -27,6 +29,8 @@ pub struct CalendarChatRequested(pub ChatId);
 pub struct CalendarPane {
     calendar: Entity<Calendar>,
     adding: Entity<TextInput>,
+    /// The calendar an event's day and time are picked on, while open.
+    picking: Option<Entity<DateTimePicker>>,
 }
 
 impl std::fmt::Debug for CalendarPane {
@@ -45,7 +49,11 @@ impl CalendarPane {
         // The day it would land on shows as it is typed.
         cx.observe(&adding, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&adding, window, Self::submit).detach();
-        Self { calendar, adding }
+        Self {
+            calendar,
+            adding,
+            picking: None,
+        }
     }
 
     fn submit(
@@ -68,7 +76,35 @@ impl CalendarPane {
         self.adding.update(cx, |input, cx| input.clear(window, cx));
     }
 
-    fn add_field(&self, theme: Theme, cx: &App) -> Div {
+    /// Adds the typed event at the day and time picked on the
+    /// calendar; the words alone are its title, unless they already
+    /// say when, in which case that title is kept.
+    fn add_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = &self.picking else {
+            return;
+        };
+        let picked = picker.read(cx).picked();
+        let typed = self.adding.read(cx).text().trim().to_owned();
+        if typed.is_empty() {
+            return;
+        }
+        let title = quick(&typed, Local::now().naive_local()).map_or(typed, |(title, _)| title);
+        self.calendar.read(cx).add(NewEvent {
+            title,
+            when: When {
+                date: picked.date(),
+                time: Some(picked.time()),
+            },
+            chat: None,
+            people: Vec::new(),
+            proposal: None,
+        });
+        self.adding.update(cx, |input, cx| input.clear(window, cx));
+        self.picking = None;
+        cx.notify();
+    }
+
+    fn add_field(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
         let typed = self.adding.read(cx).text().trim().to_owned();
         let landing = (!typed.is_empty()).then(|| quick(&typed, Local::now().naive_local()));
         div()
@@ -93,8 +129,40 @@ impl CalendarPane {
                             .flex_none()
                             .text_color(rgb(theme.muted)),
                     )
-                    .child(div().flex_1().min_w_0().child(self.adding.clone())),
+                    .child(div().flex_1().min_w_0().child(self.adding.clone()))
+                    .child(
+                        Button::new("calendar-pick")
+                            .icon(Icon::Calendar)
+                            .variant(ButtonVariant::Ghost)
+                            .round()
+                            .selected(self.picking.is_some())
+                            .tooltip(cx.tr("Pick a day and time"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.picking = if this.picking.is_some() {
+                                    None
+                                } else {
+                                    Some(cx.new(|_| DateTimePicker::soon()))
+                                };
+                                cx.notify();
+                            })),
+                    ),
             )
+            .children(self.picking.clone().map(|picker| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .child(picker)
+                    .child(
+                        Button::new("calendar-add-picked")
+                            .label(cx.tr("Add at this time"))
+                            .variant(ButtonVariant::Primary)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.add_picked(window, cx);
+                            })),
+                    )
+            }))
             .children(landing.map(|landing| {
                 let (note, color) = match landing {
                     Some((title, when)) => (

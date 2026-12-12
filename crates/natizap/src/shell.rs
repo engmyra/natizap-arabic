@@ -372,6 +372,10 @@ impl Shell {
             return;
         }
         self.window = None;
+        if !self.shared.keep_running.read(cx).keep() {
+            cx.quit();
+            return;
+        }
         // Closed to the tray is away, for the lock as for a window in the
         // background.
         self.shared

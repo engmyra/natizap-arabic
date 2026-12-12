@@ -23,6 +23,13 @@ pub const PT_BR: Catalog = &[
     ("You: {message}", "Você: {message}"),
     ("Draft:", "Rascunho:"),
     ("Yesterday", "Ontem"),
+    (
+        "Download files automatically",
+        "Baixar arquivos automaticamente",
+    ),
+    ("Default", "Padrão"),
+    ("Always", "Sempre"),
+    ("Never", "Nunca"),
     // Filters.
     ("All", "Tudo"),
     ("Unread", "Não lidas"),

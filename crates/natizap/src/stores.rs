@@ -9,7 +9,7 @@ use natizap_calendar::Calendar;
 use natizap_calls::{CallLog, CallsFiled};
 use natizap_chats::ChatList;
 use natizap_mcp::{AgentAsked, McpServer};
-use natizap_messages::{MessageLog, MessageSent, StoredStatus};
+use natizap_messages::{ArchivedHold, MessageLog, MessageSent, StoredStatus};
 use natizap_protocol::Protocol;
 use natizap_session::Session;
 use natizap_status::{Post, StatusBook};
@@ -36,7 +36,12 @@ pub(crate) struct Stores {
 impl Stores {
     /// Opens the stores in the account's folder `data_dir` and links to the
     /// phone; voice notes are transcribed with the model kept in `models`.
-    pub(crate) fn new(data_dir: &Path, models: &Path, cx: &mut App) -> Self {
+    pub(crate) fn new(
+        data_dir: &Path,
+        models: &Path,
+        archived_hold: Entity<ArchivedHold>,
+        cx: &mut App,
+    ) -> Self {
         let protocol = cx.new(|cx| Protocol::new(data_dir.join("session.db"), cx));
         let chats = cx.new(|cx| ChatList::new(&protocol, data_dir.join("chats.db"), cx));
         let messages = cx.new(|cx| {
@@ -46,6 +51,7 @@ impl Stores {
                 data_dir.join("media"),
                 data_dir.join("conversation.conf"),
                 models,
+                archived_hold,
                 cx,
             )
         });

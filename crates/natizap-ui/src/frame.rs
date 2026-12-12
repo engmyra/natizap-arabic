@@ -1,8 +1,8 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, CursorStyle, Decorations, Hitbox, HitboxBehavior, Hsla, MouseButton,
-    Pixels, Point, ResizeEdge, SharedString, Size, Tiling, TitlebarOptions, Window, canvas, div,
-    point, px, rgb, svg, transparent_black,
+    Pixels, Point, ResizeEdge, SharedString, Size, Tiling, TitlebarOptions, Window,
+    WindowControlArea, canvas, div, point, px, rgb, svg, transparent_black,
 };
 
 use crate::Icon;
@@ -27,13 +27,14 @@ const TRAFFIC_LIGHTS_ROOM: Pixels = px(64.0);
 
 /// The title bar a natizap window asks the system for. On macOS none but
 /// its window buttons, which sit over [`window_frame`]'s title bar, centred
-/// in it; elsewhere the system's own (Windows hides it otherwise, and
-/// Linux leaves it to natizap anyway).
+/// in it; on Windows none at all, so natizap's own strip, in the theme's
+/// colour, is the title bar instead of the system's black one; Linux
+/// leaves it to natizap anyway.
 #[must_use]
 pub fn titlebar_options(title: impl Into<SharedString>) -> TitlebarOptions {
     TitlebarOptions {
         title: Some(title.into()),
-        appears_transparent: cfg!(target_os = "macos"),
+        appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
         traffic_light_position: Some(point(
             TRAFFIC_LIGHTS_INSET,
             (TITLE_STRIP_HEIGHT - TRAFFIC_LIGHT_SIDE) / 2.0,
@@ -189,6 +190,9 @@ pub fn title_strip(
         .flex_none()
         .flex()
         .items_center()
+        // The window's own colour, so the strip reads as one part of
+        // the window in a light theme as in a dark one.
+        .bg(rgb(theme.pane))
         .pl_4()
         .pr_1()
         .on_mouse_down(MouseButton::Left, {
@@ -222,43 +226,52 @@ pub fn title_strip(
             window.show_window_menu(event.position);
         })
         .child(div().flex_1().min_w_0().child(title))
-        .when(matches!(decorations, Decorations::Client { .. }), |bar| {
-            bar.child(
-                div()
-                    .flex()
-                    .gap_0p5()
-                    .child(window_button(
-                        "minimize",
-                        cx.tr("Minimize"),
-                        Icon::Minimize,
-                        theme.raised,
-                        |window| {
-                            window.minimize_window();
-                        },
-                        theme,
-                    ))
-                    .child(window_button(
-                        "maximize",
-                        cx.tr(if maximized { "Restore" } else { "Maximize" }),
-                        if maximized {
-                            Icon::Restore
-                        } else {
-                            Icon::Maximize
-                        },
-                        theme.raised,
-                        |window| window.zoom_window(),
-                        theme,
-                    ))
-                    .child(window_button(
-                        "close",
-                        cx.tr("Close"),
-                        Icon::Close,
-                        theme.alert,
-                        Window::remove_window,
-                        theme,
-                    )),
-            )
-        })
+        // Windows hides its own title bar for natizap's strip (see
+        // `titlebar_options`), so the strip carries the buttons there
+        // too, as it does where the compositor leaves them to natizap.
+        .when(
+            matches!(decorations, Decorations::Client { .. }) || cfg!(target_os = "windows"),
+            |bar| {
+                bar.child(
+                    div()
+                        .flex()
+                        .gap_0p5()
+                        .child(window_button(
+                            "minimize",
+                            cx.tr("Minimize"),
+                            Icon::Minimize,
+                            WindowControlArea::Min,
+                            theme.raised,
+                            |window| {
+                                window.minimize_window();
+                            },
+                            theme,
+                        ))
+                        .child(window_button(
+                            "maximize",
+                            cx.tr(if maximized { "Restore" } else { "Maximize" }),
+                            if maximized {
+                                Icon::Restore
+                            } else {
+                                Icon::Maximize
+                            },
+                            WindowControlArea::Max,
+                            theme.raised,
+                            |window| window.zoom_window(),
+                            theme,
+                        ))
+                        .child(window_button(
+                            "close",
+                            cx.tr("Close"),
+                            Icon::Close,
+                            WindowControlArea::Close,
+                            theme.alert,
+                            Window::remove_window,
+                            theme,
+                        )),
+                )
+            },
+        )
         .into_any_element()
 }
 
@@ -266,12 +279,15 @@ fn window_button(
     id: &'static str,
     name: &'static str,
     icon: Icon,
+    area: WindowControlArea,
     hover: u32,
     action: impl Fn(&mut Window) + 'static,
     theme: Theme,
 ) -> impl IntoElement {
     div()
         .id(id)
+        // Windows hit-tests the button as its own, for snap layouts.
+        .window_control_area(area)
         .w(px(36.0))
         .h(px(28.0))
         .flex()

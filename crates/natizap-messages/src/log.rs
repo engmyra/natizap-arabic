@@ -24,8 +24,8 @@ mod actions;
 mod backlog;
 pub(crate) use backlog::Seen;
 pub(crate) mod calls;
-mod copies;
 mod downloads;
+mod folder;
 mod gifs;
 mod held;
 mod members;
@@ -64,7 +64,7 @@ pub(crate) use downloads::Download;
 use downloads::{Background, Failed, Running, Then};
 pub(crate) use members::Mentionable;
 use prefs::ChatPrefs;
-pub(crate) use prefs::{AutoDownload, Backdrop, SpeechLanguage};
+pub(crate) use prefs::{AUTO_SIZE_LIMIT, AutoAge, AutoDownload, Backdrop, SpeechLanguage};
 pub use records::MessageRecord;
 pub(crate) use typing::Typer;
 pub use typing::TypingLook;
@@ -207,6 +207,13 @@ pub struct MessageLog {
     stopped: HashSet<String>,
     /// What people are called, by address.
     names: Arc<HashMap<ChatId, PersonName>>,
+    /// Every chat's automatic download rule, by address.
+    chat_rules: Arc<HashMap<ChatId, ChatDownloadRule>>,
+    /// The app-wide hold on automatic downloads in archived chats.
+    archived_hold: Entity<crate::hold::ArchivedHold>,
+    /// When this log opened, in Unix seconds: the "new messages only"
+    /// age window counts from here.
+    opened_at: i64,
     /// How the conversation shows who is typing.
     prefs: ChatPrefs,
     /// The chat settings file.
@@ -281,6 +288,17 @@ impl ForwardRequested {
     }
 }
 
+/// One chat's automatic download rule, as the chat list knows it: the
+/// chat's own switch (`None` follows the account setting) and whether
+/// it is archived.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChatDownloadRule {
+    /// The chat's own switch.
+    pub auto: Option<bool>,
+    /// Whether the chat is archived.
+    pub archived: bool,
+}
+
 /// One message to forward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Forwarded {
@@ -308,6 +326,7 @@ impl MessageLog {
         media_dir: PathBuf,
         settings_path: PathBuf,
         models_dir: &Path,
+        archived_hold: Entity<crate::hold::ArchivedHold>,
         cx: &mut Context<Self>,
     ) -> Self {
         let (inputs_tx, inputs) = async_channel::unbounded();
@@ -383,6 +402,11 @@ impl MessageLog {
             running: HashMap::new(),
             stopped: HashSet::new(),
             names: Arc::default(),
+            chat_rules: Arc::default(),
+            archived_hold,
+            opened_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0)),
             prefs: ChatPrefs::read(&settings_path),
             settings_path,
             typing: Typing::default(),
@@ -482,6 +506,47 @@ impl MessageLog {
         cx.notify();
     }
 
+    /// Every chat's automatic download rule, by address, from the chat
+    /// list.
+    pub fn set_chat_rules(
+        &mut self,
+        rules: Arc<HashMap<ChatId, ChatDownloadRule>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.chat_rules = rules;
+        cx.notify();
+    }
+
+    /// Whether `fetch`, shown in `chat`, starts downloading on its own:
+    /// never over the size limit or older than the age window; a chat
+    /// set to Always starts, Never waits, and one following the account
+    /// setting starts only while that setting (and its kind) allows it
+    /// and the archived hold does not veto it. A press is not asked
+    /// here: it always downloads.
+    fn starts_on_its_own(&self, chat: &ChatId, fetch: &Fetch, cx: &App) -> bool {
+        if fetch.media.size.is_some_and(|size| size > AUTO_SIZE_LIMIT) {
+            return false;
+        }
+        let taken = self.prefs.auto_download;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
+        if !taken.age.takes(fetch.sent_at, now, self.opened_at) {
+            return false;
+        }
+        let rule = self
+            .chat_rules
+            .get(chat)
+            .or_else(|| self.chat_rules.get(&fetch.origin.chat))
+            .copied()
+            .unwrap_or_default();
+        match rule.auto {
+            Some(true) => true,
+            Some(false) => false,
+            None => taken.takes(fetch.kind) && !(rule.archived && self.archived_hold.read(cx).on()),
+        }
+    }
+
     fn send_input(&self, input: Input) {
         // The channel is unbounded and the worker lives as long as `self`.
         if self.inputs.try_send(input).is_err() {
@@ -508,12 +573,22 @@ impl MessageLog {
                     shown = true;
                 }
                 if shown {
-                    let taken = self.prefs.auto_download;
-                    for fetch in fetch.into_iter().filter(|fetch| taken.takes(fetch.kind)) {
+                    let starting: Vec<Fetch> = fetch
+                        .into_iter()
+                        .filter(|fetch| self.starts_on_its_own(&chat, fetch, cx))
+                        .collect();
+                    for fetch in starting {
                         self.fetch(fetch, Then::Keep, cx);
                     }
                     for job in posters {
-                        self.make_poster(job, cx);
+                        // A still taken from a file already here is
+                        // local work; the sharper preview is a download,
+                        // and follows the same rules as the file itself.
+                        let network =
+                            matches!(job.source, crate::media::PosterSource::HdThumbnail(_));
+                        if !network || self.starts_on_its_own(&chat, &job.fetch, cx) {
+                            self.make_poster(job, cx);
+                        }
                     }
                     cx.notify();
                 }

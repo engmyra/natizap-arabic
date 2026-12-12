@@ -197,6 +197,20 @@ impl Root {
                         strip.map(|strip| div().absolute().top_0().left_0().right_0().child(strip)),
                     ),
             )
+            // The call bar floats over the chats column, over the free
+            // space above its Search box, taking no layout room: with no
+            // call it draws nothing and blocks nothing.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(20.0))
+                    .left(px(12.0 + RAIL_WIDTH + 8.0))
+                    .w(px(side_width.max(340.0)))
+                    .px_2()
+                    .flex()
+                    .justify_center()
+                    .child(self.call_views.bar.clone()),
+            )
             .children(drawer)
             .children(self.picker.clone())
             .children(self.new_group.clone())

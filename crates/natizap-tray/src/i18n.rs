@@ -6,6 +6,14 @@ use natizap_ui::Catalog;
 pub const PT_BR: Catalog = &[
     ("Open natizap", "Abrir o natizap"),
     ("Quit natizap", "Sair do natizap"),
+    (
+        "Keep running after close (near the clock)",
+        "Continuar rodando ao fechar (perto do relógio)",
+    ),
+    (
+        "Closing the window leaves natizap in the tray, connected and notifying. Off, closing quits natizap.",
+        "Fechar a janela deixa o natizap na bandeja, conectado e notificando. Desligado, fechar encerra o natizap.",
+    ),
 ];
 
 #[cfg(test)]

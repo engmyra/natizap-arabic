@@ -20,6 +20,7 @@ use crate::components::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::code_block::code_block;
 use crate::components::color_picker::ColorPicker;
 use crate::components::command_palette::CommandPalette;
+use crate::components::date_time_picker::DateTimePicker;
 use crate::components::empty_state::empty_state;
 use crate::components::keycaps::keycaps;
 use crate::components::menu::Menu;
@@ -44,6 +45,8 @@ pub struct Gallery {
     settings: Option<Entity<SettingsWindow>>,
     /// The colour picker on show, made at the first draw.
     picker: Option<Entity<ColorPicker>>,
+    /// The date and time picker on show, made at the first draw.
+    date_picker: Option<Entity<DateTimePicker>>,
     /// The command palette on show, made at the first draw.
     palette: Option<Entity<CommandPalette>>,
     switch_on: bool,
@@ -60,6 +63,10 @@ impl Render for Gallery {
             .get_or_insert_with(|| cx.new(|_| ColorPicker::new(theme.accent, false)))
             .clone();
         let palette = self.palette(window, cx);
+        let date_picker = self
+            .date_picker
+            .get_or_insert_with(|| cx.new(|_| DateTimePicker::soon()))
+            .clone();
         let title = div()
             .font_family(DISPLAY_FONT)
             .font_weight(FontWeight::BOLD)
@@ -124,6 +131,11 @@ impl Render for Gallery {
             ))
             .child(section("Dialogs", Self::dialog_buttons(cx), theme))
             .child(section("Color picker", row().child(picker), theme))
+            .child(section(
+                "Date and time picker",
+                row().child(date_picker),
+                theme,
+            ))
             .child(section(
                 "Shortcuts sheet",
                 shortcuts_sample(theme, cx),

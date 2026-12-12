@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone as _};
 use gpui::prelude::*;
 use gpui::{Context, Div, MouseButton, SharedString, Window, div, px, rgb, svg};
 use natizap_ui::theme::ActiveTheme as _;
-use natizap_ui::{Icon, Menu, Tr as _, fill};
+use natizap_ui::{AlertDialog, ButtonVariant, DateTimePicker, Icon, Menu, Tr as _, fill};
 
 use super::ConversationView;
 
@@ -45,7 +45,56 @@ impl ConversationView {
                 let _ = view.update(cx, |this, cx| this.send_later(at, window, cx));
             });
         }
+        menu = menu.action(Icon::Calendar, cx.tr("Custom…"), {
+            let view = view.clone();
+            move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.later_at = None;
+                    this.later_picker = Some(cx.new(|_| DateTimePicker::soon()));
+                    cx.notify();
+                });
+            }
+        });
         Some(menu.above(position))
+    }
+
+    /// Picking a day and time to send at, on the calendar.
+    pub(super) fn later_dialog(&self, cx: &mut Context<Self>) -> Option<AlertDialog> {
+        let picker = self.later_picker.clone()?;
+        let view = cx.weak_entity();
+        let close = {
+            let view = view.clone();
+            move |_: &mut Window, cx: &mut gpui::App| {
+                let _ = view.update(cx, |this, cx| {
+                    this.later_picker = None;
+                    cx.notify();
+                });
+            }
+        };
+        Some(
+            AlertDialog::new(cx.tr("Send later"), close.clone())
+                .description(cx.tr("Pick a day and time on the calendar."))
+                .body(picker)
+                .action(cx.tr("Cancel"), ButtonVariant::Ghost, close)
+                .action(
+                    cx.tr("Send then"),
+                    ButtonVariant::Primary,
+                    move |window, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            let at = this
+                                .later_picker
+                                .as_ref()
+                                .and_then(|picker| picker.read(cx).timestamp());
+                            this.later_picker = None;
+                            if let Some(at) = at.filter(|at| *at > Local::now().timestamp()) {
+                                this.send_later(at, window, cx);
+                            } else {
+                                cx.notify();
+                            }
+                        });
+                    },
+                ),
+        )
     }
 
     /// The messages waiting to go to the open chat, above the composer.

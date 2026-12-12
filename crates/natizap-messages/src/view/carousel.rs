@@ -229,7 +229,7 @@ impl ConversationView {
             .bg(rgb(theme.deep))
             .text_color(rgb(theme.text))
             .occlude()
-            .child(Self::carousel_bar(carousel, cx))
+            .child(self.carousel_bar(carousel, cx))
             .child(self.carousel_stage(carousel, window, cx))
             .when(!carousel.view_once, |layer| {
                 layer
@@ -249,7 +249,7 @@ impl ConversationView {
 
     /// Where it is among the chat's photos and videos and when it was
     /// sent, then what can be done with it.
-    fn carousel_bar(carousel: &Carousel, cx: &mut Context<Self>) -> Div {
+    fn carousel_bar(&self, carousel: &Carousel, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
         let media = carousel.current().clone();
         let items = carousel.shelf();
@@ -285,6 +285,11 @@ impl ConversationView {
             place
         };
         let photo = media.fetch.kind == ContentKind::Photo && keepable;
+        // Reply and Forward act on the message it came in, when that
+        // message is in the open chat.
+        let bubble = keepable
+            .then(|| self.bubble(&SharedString::from(media.fetch.message_id.clone()), cx))
+            .flatten();
         let going_to = carousel.at().and_then(|at| items.get(at)).map(|item| {
             (
                 SharedString::from(item.media.fetch.message_id.clone()),
@@ -308,11 +313,37 @@ impl ConversationView {
                     .text_color(rgb(theme.muted))
                     .children(place),
             )
+            .children(bubble.clone().map(|bubble| {
+                bar_button("carousel-reply", Icon::Reply, cx.tr("Reply")).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.close_carousel(cx);
+                        this.reply_to(&bubble, cx);
+                    },
+                ))
+            }))
+            .children(bubble.filter(|bubble| bubble.forwardable()).map(|bubble| {
+                bar_button("carousel-forward", Icon::Forward, cx.tr("Forward")).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.close_carousel(cx);
+                        this.forward(&bubble, cx);
+                    }),
+                )
+            }))
             .when(photo, |bar| {
                 let media = media.clone();
                 bar.child(
                     bar_button("carousel-copy", Icon::Copy, cx.tr("Copy image")).on_click(
                         cx.listener(move |this, _, _, cx| this.copy_media_image(&media, cx)),
+                    ),
+                )
+            })
+            .when(keepable, |bar| {
+                let media = media.clone();
+                bar.child(
+                    bar_button("carousel-open", Icon::PopOut, cx.tr("Open in other app")).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_media_external(&media, cx);
+                        }),
                     ),
                 )
             })
@@ -466,6 +497,13 @@ impl ConversationView {
                 });
             });
         }
+        let (opening, opened) = (view.clone(), media.clone());
+        menu = menu.action(Icon::PopOut, cx.tr("Open in other app"), move |_, cx| {
+            let _ = opening.update(cx, |this, cx| {
+                close_menu(this);
+                this.open_media_external(&opened, cx);
+            });
+        });
         let saving = view.clone();
         let menu = menu
             .action(Icon::Download, cx.tr("Save as…"), move |_, cx| {

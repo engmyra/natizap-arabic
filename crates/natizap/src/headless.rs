@@ -24,9 +24,11 @@ pub(crate) fn run(data_dir: PathBuf, executable: PathBuf, asked: async_channel::
         // No window ever opens, so none closing may end the run.
         cx.set_quit_mode(gpui::QuitMode::Explicit);
         let models = data_dir.join("models");
+        let archived_hold =
+            cx.new(|_| natizap_messages::ArchivedHold::new(data_dir.join("autodownload.conf")));
         let stores: Vec<Stores> = accounts(&data_dir)
             .iter()
-            .map(|account| Stores::new(&account.path, &models, cx))
+            .map(|account| Stores::new(&account.path, &models, archived_hold.clone(), cx))
             .collect();
         for account in &stores {
             follow_pairing(&account.session, cx);

@@ -14,7 +14,7 @@ use natizap_protocol::{ChatId, ContentKind, Reply};
 use natizap_spelling::Spelling;
 use natizap_ui::Tr as _;
 use natizap_ui::theme::ActiveTheme as _;
-use natizap_ui::{ContextClicked, FilesPasted, Submitted, TextInput};
+use natizap_ui::{ContextClicked, DateTimePicker, FilesPasted, Submitted, TextInput};
 
 use crate::authors::Tint;
 
@@ -159,6 +159,11 @@ pub struct ConversationView {
     /// could not be read as a future date and time.
     reminder_at: Entity<TextInput>,
     reminder_bad: bool,
+    /// The calendar a custom reminder time is picked on.
+    reminder_picker: Entity<DateTimePicker>,
+    /// The calendar a custom send-later time is picked on, while its
+    /// dialog is open.
+    later_picker: Option<Entity<DateTimePicker>>,
     spelling: Spellcheck,
     /// The message whose info shows.
     info: Option<MessageInfo>,
@@ -297,6 +302,7 @@ impl ConversationView {
         Self::restore_drafts(&log, cx);
         let composer = cx.new(|cx| TextInput::new("Message", cx).wrapping());
         let reminder_at = cx.new(|cx| TextInput::new("2026-12-31 09:00", cx));
+        let reminder_picker = cx.new(|_| DateTimePicker::soon());
         let (emoji_picker, reaction_emojis) = Self::emoji_pickers(window, cx);
         // The send button turns into a microphone when the field empties,
         // and an `@` offers the group's members.
@@ -367,6 +373,8 @@ impl ConversationView {
             later_at: None,
             reminder_at,
             reminder_bad: false,
+            reminder_picker,
+            later_picker: None,
             spelling: Spellcheck::new(spelling),
             info: None,
             quick_lit: 0,
@@ -639,6 +647,7 @@ impl Render for ConversationView {
             .children(self.reaction_picker(cx))
             .children(self.attach_menu(cx))
             .children(self.later_menu(cx))
+            .children(self.later_dialog(cx))
             .children(self.corrections_menu(cx))
             .children(self.poll_dialog(window, cx))
             .children(self.votes_dialog(window, cx))
